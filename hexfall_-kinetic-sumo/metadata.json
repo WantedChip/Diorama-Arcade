@@ -1,0 +1,6 @@
+{
+  "name": "Hexfall: Kinetic Sumo",
+  "description": "Physics sumo brawler where heavy kinetic mechs battle on a collapsing hexagonal platform over the abyss.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

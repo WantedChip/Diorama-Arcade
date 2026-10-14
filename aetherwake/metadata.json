@@ -1,0 +1,6 @@
+{
+  "name": "Aetherwake",
+  "description": "Tactical 3D miniature airship combat in a floating island arena with momentum-based flight, broadsides, and captain doctrines.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

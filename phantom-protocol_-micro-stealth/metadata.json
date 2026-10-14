@@ -1,0 +1,6 @@
+{
+  "name": "Phantom Protocol: Micro-Stealth",
+  "description": "An isometric micro-stealth infiltration game featuring patrol guards, flashlight vision cones, marble floor sound ripples, coin distractions, breaker saboteur mechanics, ventilation shortcuts, and helipad extraction.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

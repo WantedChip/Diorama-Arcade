@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+.hexfall-container {
+  --font-display: 'Orbitron', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
+  background-color: #030712;
+  color: #f8fafc;
+  user-select: none;
+  -webkit-user-select: none;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+.hexfall-container h1,
+.hexfall-container h2,
+.hexfall-container h3,
+.hexfall-container .font-display {
+  font-family: var(--font-display, 'Orbitron', -apple-system, BlinkMacSystemFont, sans-serif);
+  letter-spacing: 0.04em;
+}
+
+@keyframes pulse-danger {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.45; }
+}
+
+.animate-pulse-danger {
+  animation: pulse-danger 1.4s ease-in-out infinite;
+}
