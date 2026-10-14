@@ -16,6 +16,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onPhaseChange,
   onPauseToggle,
 }) => {
+  const onHUDUpdateRef = useRef(onHUDUpdate);
+  const onPhaseChangeRef = useRef(onPhaseChange);
+  const onPauseToggleRef = useRef(onPauseToggle);
+
+  useEffect(() => {
+    onHUDUpdateRef.current = onHUDUpdate;
+    onPhaseChangeRef.current = onPhaseChange;
+    onPauseToggleRef.current = onPauseToggle;
+  });
+
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<ArenaRenderer | null>(null);
 
@@ -57,7 +67,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         inputRef.current.tetherPressed = true;
         e.preventDefault();
       } else if (code === 'Escape') {
-        onPauseToggle();
+        onPauseToggleRef.current();
         e.preventDefault();
       }
     };
@@ -79,8 +89,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    const handleBlur = () => {
+      inputRef.current = {
+        forward: false,
+        reverse: false,
+        turnLeft: false,
+        turnRight: false,
+        boostPressed: false,
+        tetherPressed: false,
+      };
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
 
     // Fixed timestep loop
     const fixedDt = 1 / 60;
@@ -103,8 +125,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Check phase change
       if (simulation.phase !== lastPhaseRef.current) {
         lastPhaseRef.current = simulation.phase;
-        if (onPhaseChange) {
-          onPhaseChange(simulation.phase);
+        if (onPhaseChangeRef.current) {
+          onPhaseChangeRef.current(simulation.phase);
         }
       }
 
@@ -116,7 +138,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Throttled HUD update (~25Hz)
       if (time - lastHudTime > 40) {
         lastHudTime = time;
-        onHUDUpdate(simulation.getHUDState());
+        onHUDUpdateRef.current(simulation.getHUDState());
       }
 
       animFrameId = requestAnimationFrame(gameLoop);
@@ -128,10 +150,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       cancelAnimationFrame(animFrameId);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [simulation, onHUDUpdate, onPhaseChange, onPauseToggle]);
+  }, [simulation]);
 
   return (
     <div

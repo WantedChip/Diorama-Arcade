@@ -36,7 +36,9 @@ export class GameSimulation {
   public difficulty: AIDifficulty = 'normal';
   public countdownTimer = 3;
   public matchTimer = MATCH_TUNING.defaultMatchLengthSeconds;
+  public elapsedMatchSeconds = 0;
   public isSuddenDeath = false;
+  public contestedStrain = 0;
 
   // Entities
   public player: TugRuntime;
@@ -98,6 +100,8 @@ export class GameSimulation {
     this.phase = 'countdown';
     this.countdownTimer = 3.0;
     this.matchTimer = MATCH_TUNING.defaultMatchLengthSeconds;
+    this.elapsedMatchSeconds = 0;
+    this.contestedStrain = 0;
     this.isSuddenDeath = false;
     this.cargos = [];
     this.particles = [];
@@ -177,6 +181,10 @@ export class GameSimulation {
     }
 
     // Match timer
+    if (this.phase === 'match' || this.phase === 'suddenDeath') {
+      this.elapsedMatchSeconds += dt;
+    }
+
     if (this.phase === 'match') {
       this.matchTimer -= dt;
       if (this.matchTimer <= 0) {
@@ -338,6 +346,7 @@ export class GameSimulation {
       this.ai.velocity.x -= forwardX * TUG_TUNING.reverseAcceleration * dt;
       this.ai.velocity.z -= forwardZ * TUG_TUNING.reverseAcceleration * dt;
       this.ai.heading += dt * 2.5; // pivot away
+      this.ai.heading = Math.atan2(Math.sin(this.ai.heading), Math.cos(this.ai.heading));
       return;
     }
 
@@ -352,11 +361,12 @@ export class GameSimulation {
 
     if (this.ai.tetherTargetId) {
       // Towing cargo to AI bay on East (positive X)
+      // Extend destination to x = 25.5 deep inside bay so trailing cargo clears trigger plane (x >= 19.5)
       const cargo = this.cargos.find((c) => c.id === this.ai.tetherTargetId);
       if (cargo) {
-        targetPos = { x: 21, y: 0, z: 0 };
+        targetPos = { x: 25.5, y: 0, z: 0 };
         // If tether is getting too stretched or angled, AI adjusts path
-        const distToBay = Math.hypot(20 - this.ai.position.x, 0 - this.ai.position.z);
+        const distToBay = Math.hypot(25.5 - this.ai.position.x, 0 - this.ai.position.z);
         if (distToBay < 8 && this.ai.boostCooldown <= 0 && Math.random() < aiDiff.boostAggressiveness) {
           this.triggerAIBoost();
         }
@@ -419,6 +429,9 @@ export class GameSimulation {
         this.triggerAIBoost();
       }
     }
+
+    // Normalize AI heading to [-PI, PI]
+    this.ai.heading = Math.atan2(Math.sin(this.ai.heading), Math.cos(this.ai.heading));
   }
 
   private triggerAIBoost() {
@@ -530,12 +543,31 @@ export class GameSimulation {
       tug.velocity.x *= dragFactor;
       tug.velocity.z *= dragFactor;
 
-      // Cap at max speed
+      // Cap at max speed, with smooth deceleration coast-down from boost
       const newSpeed = Math.hypot(tug.velocity.x, tug.velocity.z);
-      if (newSpeed > maxSpeed) {
-        const scale = maxSpeed / newSpeed;
-        tug.velocity.x *= scale;
-        tug.velocity.z *= scale;
+      if (tug.boostActiveTime > 0) {
+        if (newSpeed > BOOST_TUNING.speed) {
+          const scale = BOOST_TUNING.speed / newSpeed;
+          tug.velocity.x *= scale;
+          tug.velocity.z *= scale;
+        }
+      } else {
+        // Smooth boost deceleration: allow speed to naturally bleed down via drag
+        // rather than slamming to maxSpeed immediately when boost ends.
+        const coastDownThreshold = BOOST_TUNING.cooldown - 0.45;
+        const isCoastingDownFromBoost = tug.boostCooldown > coastDownThreshold && newSpeed > maxSpeed;
+
+        if (isCoastingDownFromBoost) {
+          if (newSpeed > BOOST_TUNING.speed) {
+            const scale = BOOST_TUNING.speed / newSpeed;
+            tug.velocity.x *= scale;
+            tug.velocity.z *= scale;
+          }
+        } else if (newSpeed > maxSpeed) {
+          const scale = maxSpeed / newSpeed;
+          tug.velocity.x *= scale;
+          tug.velocity.z *= scale;
+        }
       }
     }
 
@@ -587,16 +619,28 @@ export class GameSimulation {
         const relVz = cargo.velocity.z - tug.velocity.z;
         const dampingForce = (relVx * nx + relVz * nz) * TETHER_TUNING.damping;
 
-        const springForce = deltaLength * TETHER_TUNING.springStrength + dampingForce;
+        // Spring force clamped to <= 95.0N to prevent numerical explosion
+        const rawSpringForce = deltaLength * TETHER_TUNING.springStrength + dampingForce;
+        const springForce = Math.min(Math.max(rawSpringForce, -95.0), 95.0);
 
         // Force pulling cargo towards tug
         const cargoMass = cargo.mass;
         const tugMass = TUG_TUNING.mass;
         const totalMass = cargoMass + tugMass;
 
-        // Cargo gets pulled
-        cargo.velocity.x -= (nx * springForce * dt) / cargoMass;
-        cargo.velocity.z -= (nz * springForce * dt) / cargoMass;
+        // Cap impulse applied to cargo per tick
+        const maxImpulse = TUG_TUNING.maxSpeedLightCargo * 1.5;
+        const cargoImpulseX = (nx * springForce * dt) / cargoMass;
+        const cargoImpulseZ = (nz * springForce * dt) / cargoMass;
+        const impulseMag = Math.hypot(cargoImpulseX, cargoImpulseZ);
+        if (impulseMag > maxImpulse) {
+          const factor = maxImpulse / impulseMag;
+          cargo.velocity.x -= cargoImpulseX * factor;
+          cargo.velocity.z -= cargoImpulseZ * factor;
+        } else {
+          cargo.velocity.x -= cargoImpulseX;
+          cargo.velocity.z -= cargoImpulseZ;
+        }
 
         // Tug gets reaction force
         tug.velocity.x += ((nx * springForce * dt) / tugMass) * (cargoMass / totalMass) * 0.7;
@@ -608,6 +652,66 @@ export class GameSimulation {
           this.spawnSpark(cargo.position, '#facc15');
         }
       }
+    }
+
+    // Resolve Contested Tug-of-War mechanics
+    const contestedCargo = this.cargos.find((c) => c.active && c.tetheredByPlayer && c.tetheredByAI);
+    if (contestedCargo) {
+      const playerBoosting = this.player.boostActiveTime > 0;
+      const aiBoosting = this.ai.boostActiveTime > 0;
+
+      if (playerBoosting && !aiBoosting) {
+        // Boost Overdrive! Player exerts 2.4x pulling force
+        this.contestedStrain += dt * 2.5;
+        const pDx = this.player.position.x - contestedCargo.position.x;
+        const pDz = this.player.position.z - contestedCargo.position.z;
+        const pDist = Math.hypot(pDx, pDz) || 1;
+        contestedCargo.velocity.x += (pDx / pDist) * 16.0 * dt;
+        contestedCargo.velocity.z += (pDz / pDist) * 16.0 * dt;
+
+        if (this.contestedStrain >= 1.0 || this.player.boostActiveTime < (BOOST_TUNING.duration - 0.15)) {
+          // Snap AI's tether!
+          this.breakTether(this.ai, contestedCargo, 'Boost Overdrive Snap');
+          this.contestedStrain = 0;
+          this.addMessage('TUG-OF-WAR WON! Rival cable snapped!', 'score');
+          this.addCameraTrauma(0.4);
+          soundManager.playTetherRupture();
+          // Slingshot recoil toward player
+          contestedCargo.velocity.x += (pDx / pDist) * 5.0;
+          contestedCargo.velocity.z += (pDz / pDist) * 5.0;
+        }
+      } else if (aiBoosting && !playerBoosting) {
+        this.contestedStrain += dt * 2.5;
+        const aiDx = this.ai.position.x - contestedCargo.position.x;
+        const aiDz = this.ai.position.z - contestedCargo.position.z;
+        const aiDist = Math.hypot(aiDx, aiDz) || 1;
+        contestedCargo.velocity.x += (aiDx / aiDist) * 16.0 * dt;
+        contestedCargo.velocity.z += (aiDz / aiDist) * 16.0 * dt;
+
+        if (this.contestedStrain >= 1.0) {
+          // Snap player's tether!
+          this.breakTether(this.player, contestedCargo, 'AI Overdrive Snap');
+          this.contestedStrain = 0;
+          this.addMessage('TUG-OF-WAR LOST! Cable snapped under strain!', 'warning');
+          this.addCameraTrauma(0.4);
+          soundManager.playTetherRupture();
+        }
+      } else {
+        // Static contested pull: accumulate strain over time
+        this.contestedStrain = Math.min(1.0, this.contestedStrain + dt * 0.2);
+        if (this.contestedStrain >= 1.0) {
+          // Long deadlock fatigue: snap the tug with lower forward velocity
+          const pSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+          const aiSpeed = Math.hypot(this.ai.velocity.x, this.ai.velocity.z);
+          const loserTug = pSpeed < aiSpeed ? this.player : this.ai;
+          this.breakTether(loserTug, contestedCargo, 'Cable Fatigue Snap');
+          this.contestedStrain = 0;
+          this.addMessage('Tug-of-War Cable Fatigued & Snapped!', 'warning');
+          soundManager.playTetherRupture();
+        }
+      }
+    } else {
+      this.contestedStrain = Math.max(0, this.contestedStrain - dt * 2.0);
     }
   }
 

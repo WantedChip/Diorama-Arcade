@@ -44,7 +44,7 @@ class SoundManager {
 
       this.engineOsc.connect(this.engineFilter);
       this.engineFilter.connect(this.engineGain);
-      this.engineGain.connect(this.masterGain);
+      this.engineGain.connect(this.sfxGain);
       this.engineOsc.start();
 
       // Setup strain whine synth
@@ -56,7 +56,7 @@ class SoundManager {
       this.strainGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
 
       this.strainOsc.connect(this.strainGain);
-      this.strainGain.connect(this.masterGain);
+      this.strainGain.connect(this.sfxGain);
       this.strainOsc.start();
 
       this.isInitialized = true;
@@ -205,6 +205,50 @@ class SoundManager {
     osc.stop(now + 0.28);
   }
 
+  public playTetherRupture() {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. High electrical whip crack (FM noise burst)
+    const bufferSize = Math.floor(this.ctx.sampleRate * 0.15);
+    const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+    }
+    const noiseSource = this.ctx.createBufferSource();
+    noiseSource.buffer = noiseBuffer;
+
+    const bandpass = this.ctx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.frequency.setValueAtTime(3200, now);
+    bandpass.Q.setValueAtTime(4.0, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.7, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    noiseSource.connect(bandpass);
+    bandpass.connect(noiseGain);
+    noiseGain.connect(this.sfxGain);
+    noiseSource.start(now);
+
+    // 2. Metallic Snap Resonator
+    const osc = this.ctx.createOscillator();
+    const oscGain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1800, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now + 0.22);
+
+    oscGain.gain.setValueAtTime(0.65, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
   public playBoost() {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
@@ -268,10 +312,67 @@ class SoundManager {
     osc2.stop(now + 0.45);
   }
 
-  public playCargoScore(isPlayer: boolean, points: number) {
+  public playShredderCrunch(isPlayer: boolean, points: number) {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
-    // Heavy crusher crunch followed by cheerful ascending synth chime or alert
+
+    // 1. Heavy Sub-Bass Hydraulic Compression Boom (45Hz low-end boom)
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(80, now);
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.38);
+
+    subGain.gain.setValueAtTime(0.85, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    subOsc.connect(subGain);
+    subGain.connect(this.sfxGain);
+    subOsc.start(now);
+    subOsc.stop(now + 0.45);
+
+    // 2. Metal Tearing & Teeth Crunch (Staggered FM Pings)
+    [0, 0.04, 0.09, 0.15].forEach((offset, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const crunchOsc = this.ctx.createOscillator();
+      const crunchGain = this.ctx.createGain();
+      crunchOsc.type = 'sawtooth';
+      crunchOsc.frequency.setValueAtTime(260 + i * 140 + Math.random() * 80, now + offset);
+      crunchOsc.frequency.exponentialRampToValueAtTime(65, now + offset + 0.18);
+
+      crunchGain.gain.setValueAtTime(0.45, now + offset);
+      crunchGain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.2);
+
+      crunchOsc.connect(crunchGain);
+      crunchGain.connect(this.sfxGain);
+      crunchOsc.start(now + offset);
+      crunchOsc.stop(now + offset + 0.22);
+    });
+
+    // 3. High-Pressure Pneumatic Steam Release
+    const steamLength = Math.floor(this.ctx.sampleRate * 0.5);
+    const steamBuffer = this.ctx.createBuffer(1, steamLength, this.ctx.sampleRate);
+    const sData = steamBuffer.getChannelData(0);
+    for (let i = 0; i < steamLength; i++) {
+      sData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (steamLength * 0.4));
+    }
+    const steamSrc = this.ctx.createBufferSource();
+    steamSrc.buffer = steamBuffer;
+
+    const steamFilter = this.ctx.createBiquadFilter();
+    steamFilter.type = 'highpass';
+    steamFilter.frequency.setValueAtTime(1800, now + 0.1);
+
+    const steamGain = this.ctx.createGain();
+    steamGain.gain.setValueAtTime(0.35, now + 0.1);
+    steamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    steamSrc.connect(steamFilter);
+    steamFilter.connect(steamGain);
+    steamGain.connect(this.sfxGain);
+    steamSrc.start(now + 0.1);
+
+    // 4. Scoring chime overlay
     const baseFreq = isPlayer ? 440 : 330;
     [0, 0.08, 0.16].forEach((offset, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -280,13 +381,17 @@ class SoundManager {
       osc.type = isPlayer ? 'triangle' : 'sawtooth';
       const f = baseFreq * Math.pow(1.25, idx) * (1 + points * 0.08);
       osc.frequency.setValueAtTime(f, now + offset);
-      gain.gain.setValueAtTime(0.4, now + offset);
+      gain.gain.setValueAtTime(0.35, now + offset);
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.28);
       osc.connect(gain);
       gain.connect(this.sfxGain);
       osc.start(now + offset);
       osc.stop(now + offset + 0.3);
     });
+  }
+
+  public playCargoScore(isPlayer: boolean, points: number) {
+    this.playShredderCrunch(isPlayer, points);
   }
 
   public playCargoSpawn() {

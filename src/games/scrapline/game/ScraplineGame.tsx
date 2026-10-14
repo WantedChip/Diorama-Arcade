@@ -42,8 +42,8 @@ export interface ScraplineGameProps {
   audioEnabled?: boolean;
 }
 
-const STORAGE_KEY_SETTINGS = 'scrapline:settings';
-const STORAGE_KEY_BEST = 'scrapline:best';
+const STORAGE_KEY_SETTINGS = 'diorama:scrapline:settings';
+const STORAGE_KEY_BEST = 'diorama:scrapline:best';
 
 export const ScraplineGame: React.FC<ScraplineGameProps> = ({
   gameId: _gameId = 'scrapline',
@@ -89,6 +89,7 @@ export const ScraplineGame: React.FC<ScraplineGameProps> = ({
   const [isMuted, setIsMuted] = useState(!audioEnabled);
   const [showSettings, setShowSettings] = useState(false);
   const [matchPhase, setMatchPhase] = useState<MatchPhase>('menu');
+  const pausedFromPhaseRef = useRef<MatchPhase>('match');
 
   // Active simulation instance
   const simulationRef = useRef<GameSimulation>(new GameSimulation(settings.difficulty));
@@ -153,17 +154,18 @@ export const ScraplineGame: React.FC<ScraplineGameProps> = ({
 
   const handlePauseToggle = useCallback(() => {
     if (simulationRef.current.phase === 'match' || simulationRef.current.phase === 'countdown' || simulationRef.current.phase === 'suddenDeath') {
+      pausedFromPhaseRef.current = simulationRef.current.phase;
       simulationRef.current.phase = 'paused';
       setMatchPhase('paused');
     } else if (simulationRef.current.phase === 'paused') {
-      simulationRef.current.phase = simulationRef.current.isSuddenDeath ? 'suddenDeath' : 'match';
+      simulationRef.current.phase = pausedFromPhaseRef.current;
       setMatchPhase(simulationRef.current.phase);
     }
   }, []);
 
   const handleResume = () => {
     if (simulationRef.current.phase === 'paused') {
-      simulationRef.current.phase = simulationRef.current.isSuddenDeath ? 'suddenDeath' : 'match';
+      simulationRef.current.phase = pausedFromPhaseRef.current;
       setMatchPhase(simulationRef.current.phase);
     }
   };
@@ -196,7 +198,7 @@ export const ScraplineGame: React.FC<ScraplineGameProps> = ({
         type: 'result',
         result: won ? 'victory' : 'defeat',
         score,
-        durationMs: Math.round((90 - simulationRef.current.matchTimer) * 1000),
+        durationMs: Math.round(simulationRef.current.elapsedMatchSeconds * 1000),
       });
 
       if (won) {
