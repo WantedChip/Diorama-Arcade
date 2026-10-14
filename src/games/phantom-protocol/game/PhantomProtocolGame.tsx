@@ -9,13 +9,14 @@ import { SuccessScreen } from '../ui/SuccessScreen';
 import { FailureScreen } from '../ui/FailureScreen';
 import { soundEngine } from '../audio/SoundEngine';
 import { GameMountProps } from '../types/game';
+import type { HubGameEvent } from '../../../hub/types';
 
 export interface PhantomProtocolGameProps extends Partial<GameMountProps> {
   onExit?: () => void;
   audioEnabled?: boolean;
   difficulty?: 'easy' | 'normal' | 'hard';
   settings?: GameMountProps['settings'];
-  onGameEvent?: (event: any) => void;
+  onGameEvent?: (event: HubGameEvent) => void;
   gameId?: string;
 }
 
@@ -43,6 +44,7 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
   // Input states
   const keysDown = useRef<Record<string, boolean>>({});
   const mouseWorldRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
+  const hasMovedPointer = useRef(false);
   const interactTriggered = useRef(false);
   const coinThrowTriggered = useRef(false);
 
@@ -64,21 +66,30 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
   // Report game events to the hub (started, victory, defeat)
   useEffect(() => {
     if (gameState === 'success') {
+      const stats = simulation.stats;
+      const score = stats.stealthRating === 'S' ? 1000 : stats.stealthRating === 'A' ? 850 : stats.stealthRating === 'B' ? 700 : 500;
       onGameEvent?.({
         type: 'result',
         result: 'victory',
+        score,
+        durationMs: Math.round(stats.missionTime * 1000),
+        reason: 'Mission extracted successfully with primary objective secured',
       });
     } else if (gameState === 'failed') {
+      const stats = simulation.stats;
       onGameEvent?.({
         type: 'result',
         result: 'defeat',
+        score: 0,
+        durationMs: Math.round(stats.missionTime * 1000),
+        reason: simulation.failureReason || 'Operative detected or captured',
       });
     } else if (gameState === 'playing') {
       onGameEvent?.({
         type: 'started',
       });
     }
-  }, [gameState, onGameEvent]);
+  }, [gameState, onGameEvent, simulation]);
 
   // Comprehensive unmount cleanup
   useEffect(() => {
@@ -120,7 +131,16 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
       keysDown.current[e.code] = false;
     };
 
+    const handlePointerMove = () => {
+      hasMovedPointer.current = true;
+    };
+
     const handlePointerDown = (e: MouseEvent) => {
+      // Ignore clicks on UI elements (buttons, modals, menus, HUD panels)
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, [data-interactive="true"], a, input, select, textarea, .pointer-events-auto, [role="dialog"]')) {
+        return;
+      }
       // Throw coin on left click during play
       if (e.button === 0 && gameState === 'playing') {
         coinThrowTriggered.current = true;
@@ -129,11 +149,13 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerdown', handlePointerDown);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerdown', handlePointerDown);
     };
   }, [gameState]);
@@ -188,7 +210,9 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
         coinThrowTriggered.current = false;
 
         const targetVec = mouseWorldRef.current;
-        const mouseTarget = targetVec ? { x: targetVec.x, y: targetVec.y, z: targetVec.z } : null;
+        const mouseTarget = hasMovedPointer.current && targetVec
+          ? { x: targetVec.x, y: targetVec.y, z: targetVec.z }
+          : null;
 
         // Run simulation update
         simulation.update(dt, {
@@ -256,6 +280,14 @@ export const PhantomProtocolGame: React.FC<PhantomProtocolGameProps> = ({
         snapshot={snapshot}
         mouseWorldRef={mouseWorldRef}
       />
+
+      {/* High-Tension Alarm Strobe / Vignette Overlay */}
+      {snapshot.globalAlarmMeter >= 70 && (
+        <div
+          className="alarm-active-overlay absolute inset-0 z-10 pointer-events-none transition-opacity duration-300"
+          style={{ opacity: snapshot.globalAlarmMeter >= 100 ? 1 : 0.6 }}
+        />
+      )}
 
       {/* In-Game HUD (active during play or pause) */}
       {(gameState === 'playing' || gameState === 'paused') && (

@@ -186,6 +186,8 @@ export class GameSimulation {
     this.coinsUsedCount = 0;
     this.breakersCutCount = 0;
     this.previousHighestAwareness = 0;
+    soundEngine.stopLockdownSiren();
+    soundEngine.updateTension(0);
 
     // Initialize guards for current level
     this.guards = lvl.guardsConfig.map((cfg) => {
@@ -212,6 +214,9 @@ export class GameSimulation {
         hasDrawnWeapon: false,
         flashlightSweepAngle: 0,
         sweepDirection: 1,
+        coneAngleDeg: cfg.coneAngleDeg,
+        coneRange: cfg.coneRange,
+        hearingRadius: cfg.hearingRadius,
       };
     });
   }
@@ -355,9 +360,27 @@ export class GameSimulation {
       };
     }
 
+    // BUG-PP-08: Raycast against solid walls along throw trajectory
+    const clamped = this.collision.clampTrajectoryToObstacle(
+      this.playerPos.x,
+      this.playerPos.z,
+      target.x,
+      target.z,
+      0.4
+    );
+    target.x = clamped.x;
+    target.z = clamped.z;
+
     this.coinsRemaining--;
     this.coinsUsedCount++;
     soundEngine.playCoinThrow();
+
+    const forwardDx = target.x - this.playerPos.x;
+    const forwardDz = target.z - this.playerPos.z;
+    const throwDist = Math.hypot(forwardDx, forwardDz);
+    const forwardDir = throwDist > 0.001
+      ? { x: forwardDx / throwDist, z: forwardDz / throwDist }
+      : { x: Math.sin(this.playerRotationY), z: Math.cos(this.playerRotationY) };
 
     this.coins.push({
       id: `coin_${this.nextCoinId++}`,
@@ -366,13 +389,28 @@ export class GameSimulation {
       currentPos: { ...this.playerPos, y: 1.0 },
       progress: 0,
       heightArc: 2.2,
+      phase: 1,
+      bounceCount: 0,
+      settled: false,
+      forwardDir,
     });
   }
 
   private updateCoins(dt: number) {
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const coin = this.coins[i];
-      coin.progress += dt * 1.6; // travel time ~0.6s
+
+      if (coin.settled) {
+        coin.progress += dt;
+        if (coin.progress > 0.45) {
+          this.coins.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Phase 1 travel speed ~0.52s, Phase 2 bounce speed ~0.28s
+      const speed = coin.phase === 1 ? 1.9 : 3.5;
+      coin.progress += dt * speed;
 
       const t = Math.min(1, coin.progress);
       coin.currentPos.x = coin.startPos.x + (coin.targetPos.x - coin.startPos.x) * t;
@@ -382,10 +420,39 @@ export class GameSimulation {
       coin.currentPos.y = coin.startPos.y * (1 - t) + coin.targetPos.y * t + arc;
 
       if (t >= 1) {
-        // Coin landed!
-        soundEngine.playCoinClink();
-        this.sounds.emit(coin.targetPos, soundTuning.coinRadius, 0.9, 3.5, 'coin');
-        this.coins.splice(i, 1);
+        if (coin.phase === 1) {
+          // Bounce 1: Primary resonant strike & loud sound wave
+          soundEngine.playCoinStrike(0);
+          this.sounds.emit(coin.targetPos, soundTuning.coinRadius, 0.9, 3.5, 'coin');
+
+          coin.phase = 2;
+          coin.bounceCount = 1;
+          coin.progress = 0;
+          coin.startPos = { ...coin.targetPos, y: 0.03 };
+          coin.heightArc = 0.65; // e = 0.55 restitution from apex
+
+          const fDir = coin.forwardDir || { x: 0, z: 0 };
+          const bounceTargetX = coin.startPos.x + fDir.x * 1.0;
+          const bounceTargetZ = coin.startPos.z + fDir.z * 1.0;
+          const clampedBounce = this.collision.clampTrajectoryToObstacle(
+            coin.startPos.x,
+            coin.startPos.z,
+            bounceTargetX,
+            bounceTargetZ,
+            0.2
+          );
+          coin.targetPos = { x: clampedBounce.x, y: 0.03, z: clampedBounce.z };
+        } else if (coin.phase === 2) {
+          // Bounce 2: Secondary softer chime & settling roll
+          soundEngine.playCoinStrike(1);
+          this.sounds.emit(coin.targetPos, soundTuning.coinRadius * 0.45, 0.5, 2.0, 'coin');
+
+          coin.phase = 3;
+          coin.bounceCount = 2;
+          coin.settled = true;
+          coin.progress = 0;
+          coin.currentPos = { ...coin.targetPos, y: 0.03 };
+        }
       }
     }
   }
@@ -416,8 +483,8 @@ export class GameSimulation {
         guard.awareness = Math.max(0, guard.awareness - visionTuning.awarenessDecay * dt);
       }
 
-      // Check Sound Events
-      const heardSounds = this.sounds.getSoundsNear(guard.position, guardTuning.captureRadius * 8);
+      // Check Sound Events with wall occlusion (BUG-PP-07)
+      const heardSounds = this.sounds.getSoundsNear(guard.position, guard.hearingRadius, this.collision);
       if (heardSounds.length > 0 && guard.state !== 'alert' && guard.state !== 'activatingAlarm') {
         // Focus on newest/loudest sound
         const sound = heardSounds[heardSounds.length - 1];
@@ -427,6 +494,8 @@ export class GameSimulation {
         }
         guard.investigationTarget = { ...sound.position };
         guard.suspiciousTimer = guardTuning.suspiciousDuration;
+        guard.currentPath = [];
+        guard.pathTargetIndex = 0;
 
         const dx = sound.position.x - guard.position.x;
         const dz = sound.position.z - guard.position.z;
@@ -439,6 +508,7 @@ export class GameSimulation {
           guard.state = 'alert';
           guard.hasDrawnWeapon = true;
           soundEngine.playGuardAlert();
+          soundEngine.startLockdownSiren();
 
           // Target nearest Alarm Panel
           let nearestPanel: AlarmPanel | null = null;
@@ -463,6 +533,8 @@ export class GameSimulation {
         guard.state = 'suspicious';
         guard.suspiciousTimer = guardTuning.suspiciousDuration;
         guard.investigationTarget = { ...this.playerPos };
+        guard.currentPath = [];
+        guard.pathTargetIndex = 0;
         soundEngine.playSuspiciousAlert();
       }
 
@@ -482,12 +554,21 @@ export class GameSimulation {
           break;
       }
 
-      // Smooth rotation interpolation
+      // Smooth rotation interpolation & normalization (BUG-PP-09)
       let angleDiff = guard.targetRotationY - guard.rotationY;
       while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
       const turnSpeedRad = (guardTuning.headTurnSpeedDeg * Math.PI) / 180;
       guard.rotationY += Math.sign(angleDiff) * Math.min(Math.abs(angleDiff), turnSpeedRad * dt);
+      guard.rotationY = Math.atan2(Math.sin(guard.rotationY), Math.cos(guard.rotationY));
+
+      // Resolve guard circle collision against walls (BUG-PP-02)
+      const resolved = this.collision.resolveCircleCollision(
+        { x: guard.position.x, z: guard.position.z },
+        0.35
+      );
+      guard.position.x = resolved.x;
+      guard.position.z = resolved.z;
 
       // 4. Capture Check: If Alert guard touches player within captureRadius
       if (guard.state === 'alert' && this.playerState !== 'inVent') {
@@ -498,6 +579,10 @@ export class GameSimulation {
         }
       }
     }
+
+    // Dynamic stealth tension audio scaling (60 - 140 BPM when awareness > 70%)
+    const maxAwareness = Math.max(0, ...this.guards.map((g) => g.awareness));
+    soundEngine.updateTension(maxAwareness);
   }
 
   private checkGuardVision(guard: GuardSim): boolean {
@@ -507,8 +592,15 @@ export class GameSimulation {
     const dz = this.playerPos.z - guard.position.z;
     const dist = Math.hypot(dx, dz);
 
+    // BUG-PP-10: Immediate contact detection short-circuit
+    if (dist < 0.05) return true;
+
+    // BUG-PP-11: Per-guard perception tuning
+    const baseRange = guard.coneRange || visionTuning.coneRange;
+    const coneAngle = guard.coneAngleDeg || visionTuning.coneAngleDeg;
+
     const room = this.collision.getRoomAt(guard.position.x, guard.position.z);
-    const maxRange = room && !room.lightsOn ? visionTuning.coneRange * visionTuning.darkConeRangeMultiplier : visionTuning.coneRange;
+    const maxRange = room && !room.lightsOn ? baseRange * visionTuning.darkConeRangeMultiplier : baseRange;
 
     if (dist > maxRange) return false;
 
@@ -520,7 +612,7 @@ export class GameSimulation {
     const normDx = dx / dist;
     const normDz = dz / dist;
     const dot = normDx * dirX + normDz * dirZ;
-    const halfConeCos = Math.cos(((visionTuning.coneAngleDeg / 2) * Math.PI) / 180);
+    const halfConeCos = Math.cos(((coneAngle / 2) * Math.PI) / 180);
 
     if (dot < halfConeCos) return false;
 
@@ -539,11 +631,11 @@ export class GameSimulation {
       guard.sweepDirection *= -1;
     }
 
-    // Navigate patrol route
+    // Navigate patrol route (BUG-PP-01: query active level's navNodes)
     if (guard.patrolRoute.length === 0) return;
 
     const targetNodeId = guard.patrolRoute[guard.patrolIndex];
-    const node = NAV_NODES[targetNodeId];
+    const node = this.currentLevel.navNodes[targetNodeId] || this.navGraph.getNode(targetNodeId);
     if (!node) return;
 
     const dx = node.position.x - guard.position.x;
@@ -568,25 +660,61 @@ export class GameSimulation {
     guard.suspiciousTimer -= dt;
 
     if (guard.investigationTarget) {
-      const dx = guard.investigationTarget.x - guard.position.x;
-      const dz = guard.investigationTarget.z - guard.position.z;
-      const dist = Math.hypot(dx, dz);
+      const target = guard.investigationTarget;
+      const hasLos = this.collision.hasLineOfSight(guard.position.x, guard.position.z, target.x, target.z);
 
-      if (dist > 0.6) {
-        const dirX = dx / dist;
-        const dirZ = dz / dist;
-        guard.position.x += dirX * guard.speed * dt;
-        guard.position.z += dirZ * guard.speed * dt;
-        guard.targetRotationY = Math.atan2(dirX, dirZ);
+      if (!hasLos) {
+        // BUG-PP-02: Obstructed by solid wall - route along navigation graph!
+        if (guard.currentPath.length === 0 || guard.pathTargetIndex >= guard.currentPath.length) {
+          guard.currentPath = this.navGraph.findWorldPath(
+            { x: guard.position.x, z: guard.position.z },
+            { x: target.x, z: target.z }
+          );
+          guard.pathTargetIndex = 0;
+        }
+
+        if (guard.currentPath.length > 0 && guard.pathTargetIndex < guard.currentPath.length) {
+          const waypoint = guard.currentPath[guard.pathTargetIndex];
+          const wdx = waypoint.x - guard.position.x;
+          const wdz = waypoint.z - guard.position.z;
+          const wdist = Math.hypot(wdx, wdz);
+          if (wdist < 0.45) {
+            guard.pathTargetIndex++;
+          } else {
+            const dirX = wdx / wdist;
+            const dirZ = wdz / wdist;
+            guard.position.x += dirX * guard.speed * dt;
+            guard.position.z += dirZ * guard.speed * dt;
+            guard.targetRotationY = Math.atan2(dirX, dirZ);
+          }
+        }
       } else {
-        // Reached target, look around
-        guard.targetRotationY += Math.sin(this.missionTime * 3) * 0.05;
+        // Direct line of sight: move straight towards sound target
+        guard.currentPath = [];
+        guard.pathTargetIndex = 0;
+
+        const dx = target.x - guard.position.x;
+        const dz = target.z - guard.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 0.6) {
+          const dirX = dx / dist;
+          const dirZ = dz / dist;
+          guard.position.x += dirX * guard.speed * dt;
+          guard.position.z += dirZ * guard.speed * dt;
+          guard.targetRotationY = Math.atan2(dirX, dirZ);
+        } else {
+          // Reached target, look around
+          guard.targetRotationY += Math.sin(this.missionTime * 3) * 0.05;
+        }
       }
     }
 
     if (guard.suspiciousTimer <= 0 && guard.awareness < visionTuning.suspiciousThreshold) {
       guard.state = 'patrol';
       guard.investigationTarget = null;
+      guard.currentPath = [];
+      guard.pathTargetIndex = 0;
     }
   }
 
@@ -798,6 +926,8 @@ export class GameSimulation {
       if (this.extractionElapsed >= missionTuning.extractionTime) {
         this.missionStatus = 'success';
         this.playerState = 'success';
+        soundEngine.stopLockdownSiren();
+        soundEngine.updateTension(0);
         soundEngine.playVictory();
       }
     } else {
@@ -810,14 +940,26 @@ export class GameSimulation {
     this.missionStatus = 'failed';
     this.playerState = 'failed';
     this.failureReason = reason;
+    soundEngine.stopLockdownSiren();
+    soundEngine.updateTension(0);
     soundEngine.playFailure();
+  }
+
+  public failMission(reason: string) {
+    this.triggerFailure(reason);
+  }
+
+  public get stats(): GameStats {
+    return this.getSnapshot().stats;
   }
 
   public getSnapshot(): SimulationSnapshot {
     const maxAwareness = Math.max(0, ...this.guards.map((g) => g.awareness));
 
+    // BUG-PP-14: Return 'COMPROMISED' on mission failure
     let rating: GameStats['stealthRating'] = 'S';
-    if (this.detectionsCount > 3 || maxAwareness > 80) rating = 'C';
+    if (this.missionStatus === 'failed') rating = 'COMPROMISED';
+    else if (this.detectionsCount > 3 || maxAwareness > 80) rating = 'C';
     else if (this.detectionsCount > 1 || maxAwareness > 50) rating = 'B';
     else if (this.detectionsCount > 0) rating = 'A';
 
@@ -845,8 +987,8 @@ export class GameSimulation {
         state: g.state,
         awareness: g.awareness,
         hasDrawnWeapon: g.hasDrawnWeapon,
-        coneAngleDeg: visionTuning.coneAngleDeg,
-        coneRange: visionTuning.coneRange,
+        coneAngleDeg: g.coneAngleDeg,
+        coneRange: g.coneRange,
         flashlightSweepAngle: g.flashlightSweepAngle,
       })),
       coins: this.coins.map((c) => ({ ...c, currentPos: { ...c.currentPos } })),

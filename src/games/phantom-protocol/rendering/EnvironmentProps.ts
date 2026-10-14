@@ -29,6 +29,9 @@ export function createServerRack(x: number, z: number, rotationY = 0): THREE.Gro
     roughness: 0.25,
   });
 
+  const leds: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+  rack.userData.leds = leds;
+
   for (let i = 0; i < 7; i++) {
     const bladeGeo = new THREE.BoxGeometry(0.88, 0.22, 0.04);
     const blade = new THREE.Mesh(bladeGeo, bladeMat);
@@ -46,6 +49,7 @@ export function createServerRack(x: number, z: number, rotationY = 0): THREE.Gro
       const led = new THREE.Mesh(ledGeo, ledMat);
       led.position.set(-0.35 + l * 0.06, 0.3 + i * 0.28, 0.335);
       rack.add(led);
+      leds.push(led);
     }
   }
 
@@ -119,3 +123,69 @@ export function createLuxuryPlanter(x: number, z: number): THREE.Group {
 
   return planter;
 }
+
+/**
+ * Creates volumetric security laser tripwires with animated Fresnel energy flicker
+ */
+export function createLaserTripwire(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  laserColorHex: number = 0xef4444
+): { group: THREE.Group; update: (time: number) => void } {
+  const group = new THREE.Group();
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const length = Math.hypot(dx, dz);
+  const midX = (x1 + x2) / 2;
+  const midZ = (z1 + z2) / 2;
+  const angle = Math.atan2(dx, dz);
+
+  // Emitter posts
+  const postGeo = new THREE.CylinderGeometry(0.07, 0.09, 0.85, 12);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.9, roughness: 0.2 });
+
+  const post1 = new THREE.Mesh(postGeo, postMat);
+  post1.position.set(x1, 0.42, z1);
+  const post2 = new THREE.Mesh(postGeo, postMat);
+  post2.position.set(x2, 0.42, z2);
+  group.add(post1, post2);
+
+  // Laser filament core
+  const beamGeo = new THREE.CylinderGeometry(0.015, 0.015, length, 8);
+  beamGeo.rotateX(Math.PI / 2);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: laserColorHex,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  beam.position.set(midX, 0.42, midZ);
+  beam.rotation.y = angle;
+  group.add(beam);
+
+  // Outer volumetric glow sleeve
+  const glowGeo = new THREE.CylinderGeometry(0.055, 0.055, length, 8);
+  glowGeo.rotateX(Math.PI / 2);
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: laserColorHex,
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glow = new THREE.Mesh(glowGeo, glowMat);
+  glow.position.set(midX, 0.42, midZ);
+  glow.rotation.y = angle;
+  group.add(glow);
+
+  const update = (time: number) => {
+    const flicker = 0.85 + 0.15 * Math.sin(time * 32.0);
+    beamMat.opacity = 0.85 * flicker;
+    glowMat.opacity = 0.25 * flicker;
+  };
+
+  return { group, update };
+}
+

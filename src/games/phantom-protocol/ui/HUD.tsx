@@ -2,6 +2,7 @@ import React from 'react';
 import { SimulationSnapshot } from '../simulation/GameSimulation';
 import { Volume2, VolumeX, Pause, ShieldAlert, Disc3, Radio, Footprints, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/SoundEngine';
+import { playerTuning } from '../config/tuning';
 
 interface HUDProps {
   snapshot: SimulationSnapshot;
@@ -92,6 +93,7 @@ export const HUD: React.FC<HUDProps> = ({
         {/* Right: Audio & Pause Controls */}
         <div className="flex items-center gap-2">
           <button
+            data-interactive="true"
             onClick={() => {
               soundEngine.playUIClick();
               onToggleMute();
@@ -103,6 +105,7 @@ export const HUD: React.FC<HUDProps> = ({
           </button>
 
           <button
+            data-interactive="true"
             onClick={() => {
               soundEngine.playUIClick();
               onPause();
@@ -217,7 +220,7 @@ export const HUD: React.FC<HUDProps> = ({
             <span className="text-[11px] text-neutral-400">Aim with cursor + Q / Left-Click</span>
           </div>
           <div className="flex items-center gap-1.5">
-            {[0, 1, 2].map((idx) => (
+            {Array.from({ length: playerTuning.startingCoins }).map((_, idx) => (
               <div
                 key={idx}
                 className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all ${

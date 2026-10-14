@@ -1,23 +1,18 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { GameSimulation, SimulationSnapshot } from '../simulation/GameSimulation';
-import {
-  WALLS,
-  FLOOR_ZONES,
-  OBJECTIVE_SPAWN,
-  HELIPAD_CENTER,
-  HELIPAD_RADIUS,
-} from '../level/levelData';
 import { cameraTuning, playerTuning, visionTuning } from '../config/tuning';
 import {
   createLuxuryMarbleTexture,
   createArchitecturalWallTexture,
   createAcousticCarpetTexture,
   createMetalDeckTexture,
+  disposeCachedTextures,
 } from './ProceduralTextures';
 import { createAtmosphericParticles } from './AtmosphericParticles';
-import { createServerRack, createLuxuryPlanter } from './EnvironmentProps';
+import { createServerRack, createLuxuryPlanter, createLaserTripwire } from './EnvironmentProps';
 import { createDetailedOperative, createDetailedGuard } from './DetailedModels';
+import { buildOccludedConeGeometry, createVisionConeMaterial } from './VisionConeShader';
 
 interface ThreeViewProps {
   simulation: GameSimulation;
@@ -115,6 +110,11 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
     const balconyLight = new THREE.PointLight(0x38bdf8, 2.2, 12, 2.0);
     balconyLight.position.set(-10, 2.8, 8.5);
     scene.add(balconyLight);
+
+    // Emergency Ceiling Alarm Siren Beacon
+    const alarmBeacon = new THREE.PointLight(0xef4444, 0, 24, 2.0);
+    alarmBeacon.position.set(0, 4.2, 0);
+    scene.add(alarmBeacon);
 
     // 3. Realistic Skyline Backdrop with Glowing High-Rise Towers
     const skylineGroup = new THREE.Group();
@@ -335,21 +335,26 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
     });
     scene.add(wallGroup);
 
-    // 6. Environmental Decor Props
+    // 6. Environmental Decor Props (BUG-PP-06: dynamic per level configuration)
     const decorGroup = new THREE.Group();
-    // Server racks along the corridor & vault
-    decorGroup.add(createServerRack(-3.2, -6.1, 0));
-    decorGroup.add(createServerRack(-1.8, -6.1, 0));
-    decorGroup.add(createServerRack(1.2, -6.1, 0));
-    decorGroup.add(createServerRack(2.6, -6.1, 0));
-    // Vault server towers
-    decorGroup.add(createServerRack(6.0, -10.5, Math.PI / 2));
-    decorGroup.add(createServerRack(8.0, -10.5, Math.PI / 2));
-    decorGroup.add(createServerRack(10.0, -10.5, Math.PI / 2));
-    // Executive luxury planters in lobby & terrace
-    decorGroup.add(createLuxuryPlanter(-5.5, 6.2));
-    decorGroup.add(createLuxuryPlanter(-2.0, 10.2));
-    decorGroup.add(createLuxuryPlanter(3.0, 10.2));
+    const serverRacks: THREE.Group[] = [];
+    const laserTripwires: Array<{ group: THREE.Group; update: (t: number) => void }> = [];
+
+    const levelDecor = activeLevel.decorProps || [];
+    levelDecor.forEach((prop) => {
+      if (prop.type === 'serverRack') {
+        const rack = createServerRack(prop.x, prop.z, prop.rotationY || 0);
+        decorGroup.add(rack);
+        serverRacks.push(rack);
+      } else if (prop.type === 'planter') {
+        decorGroup.add(createLuxuryPlanter(prop.x, prop.z));
+      } else if (prop.type === 'laserTripwire') {
+        const colorHex = prop.color ? parseInt(prop.color.replace('#', '0x'), 16) : 0xef4444;
+        const laser = createLaserTripwire(prop.x, prop.z, prop.x2 ?? prop.x, prop.z2 ?? prop.z, colorHex);
+        decorGroup.add(laser.group);
+        laserTripwires.push(laser);
+      }
+    });
     scene.add(decorGroup);
 
     // 7. Atmospheric Dust Motes / Indoor Particles
@@ -494,27 +499,43 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
     operative.group.position.set(simulation.playerPos.x, 0, simulation.playerPos.z);
     scene.add(operative.group);
 
-    // 10. Detailed Guards
+    // 10. Detailed Guards with Raycast-Occluded Volumetric Vision Cones
     const guardMeshes: Array<{
       id: string;
+      guardObj: ReturnType<typeof createDetailedGuard>;
       group: THREE.Group;
       flashlightSpot: THREE.SpotLight;
       visorMat: THREE.MeshBasicMaterial;
       coneMesh: THREE.Mesh;
-      coneMat: THREE.MeshBasicMaterial;
+      coneMat: THREE.ShaderMaterial;
     }> = [];
 
     simulation.guards.forEach((g) => {
       const guardObj = createDetailedGuard();
       guardObj.group.position.set(g.position.x, 0, g.position.z);
       scene.add(guardObj.group);
+
+      const coneMat = createVisionConeMaterial();
+      const coneRange = g.coneRange || visionTuning.coneRange;
+      const coneAngleRad = ((g.coneAngleDeg || visionTuning.coneAngleDeg) * Math.PI) / 180;
+      const coneGeo = buildOccludedConeGeometry(
+        { x: g.position.x, z: g.position.z },
+        g.rotationY,
+        coneAngleRad,
+        coneRange,
+        activeLevel.walls
+      );
+      const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+      scene.add(coneMesh);
+
       guardMeshes.push({
         id: g.id,
+        guardObj,
         group: guardObj.group,
         flashlightSpot: guardObj.flashlightSpot,
         visorMat: guardObj.visorMat,
-        coneMesh: guardObj.coneMesh,
-        coneMat: guardObj.coneMat,
+        coneMesh,
+        coneMat,
       });
     });
 
@@ -611,25 +632,21 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
       // Atmospheric dust motes animation
       dustMotes.update(elapsed);
 
-      // Player Visuals
+      // Player Visuals & Procedural Kinematics
       operative.group.position.set(simulation.playerPos.x, 0, simulation.playerPos.z);
       operative.group.rotation.y = simulation.playerRotationY;
 
-      // Subtle bobbing when moving
-      if (simulation.playerState === 'moving' || simulation.playerState === 'running') {
-        operative.group.position.y = Math.sin(elapsed * (simulation.playerState === 'running' ? 18 : 10)) * 0.05;
-      } else {
-        operative.group.position.y = 0;
-      }
+      const isPlayerMoving = simulation.playerState === 'moving' || simulation.playerState === 'running';
+      const isPlayerRunning = simulation.playerState === 'running';
+      const isPlayerInVent = simulation.playerState === 'inVent';
+      operative.animate(isPlayerMoving, isPlayerRunning, isPlayerInVent, dt, elapsed);
 
-      if (simulation.playerState === 'inVent') {
+      if (isPlayerInVent) {
         operative.materials.suit.opacity = 0.25;
         operative.materials.suit.transparent = true;
-        operative.materials.ring.visible = false;
       } else {
         operative.materials.suit.opacity = 1.0;
         operative.materials.suit.transparent = false;
-        operative.materials.ring.visible = true;
       }
 
       // Smooth Camera Follow with elevated unobstructed isometric offset
@@ -692,11 +709,34 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
         gyroRing2.rotation.x = -elapsed * 0.6;
       }
 
-      // Lighting Sabotage Reaction
-      const corridorRoom = simulation.rooms.find((r) => r.id === 'server_corridor');
-      const lightsOn = corridorRoom ? corridorRoom.lightsOn : true;
-      corridorLight.intensity = lightsOn ? 4.2 : 0.25;
-      vaultLight.intensity = lightsOn ? 5.5 : 0.6;
+      // Lighting Sabotage Reaction (BUG-PP-04: dynamic across active level)
+      const isAnySabotaged = simulation.rooms.some((r) => r.breakerId && !r.lightsOn);
+      corridorLight.intensity = isAnySabotaged ? 0.35 : 4.2;
+      vaultLight.intensity = isAnySabotaged ? 0.65 : 5.5;
+
+      // Emergency Rotating Alarm Siren Beacon
+      const isAlarmActive = simulation.guards.some((g) => g.state === 'alert' || g.state === 'activatingAlarm') || snapshot.globalAlarmMeter >= 90;
+      if (isAlarmActive) {
+        alarmBeacon.intensity = 3.6 * (0.6 + 0.4 * Math.sin(elapsed * 14));
+        alarmBeacon.position.x = Math.cos(elapsed * 5.0) * 7;
+        alarmBeacon.position.z = Math.sin(elapsed * 5.0) * 7;
+      } else {
+        alarmBeacon.intensity = 0;
+      }
+
+      // Laser tripwires volumetric flicker
+      laserTripwires.forEach((l) => l.update(elapsed));
+
+      // Server rack blinking LEDs
+      serverRacks.forEach((rack, rIdx) => {
+        const leds = rack.userData.leds as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] | undefined;
+        if (leds) {
+          leds.forEach((led, lIdx) => {
+            const on = Math.sin(elapsed * 9 + rIdx * 2.3 + lIdx * 1.1) > -0.2;
+            led.material.opacity = on ? 1.0 : 0.25;
+          });
+        }
+      });
 
       // Breakers Status & Lever orientation
       simulation.breakers.forEach((b) => {
@@ -728,36 +768,59 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
         }
       });
 
-      // Update Guards
+      // Update Guards with dynamic raycast-occluded cones & kinematics
       simulation.guards.forEach((g) => {
         const meshObj = guardMeshes.find((gm) => gm.id === g.id);
         if (!meshObj) return;
 
         meshObj.group.position.set(g.position.x, 0, g.position.z);
         meshObj.group.rotation.y = g.rotationY;
-        meshObj.coneMesh.rotation.y = g.flashlightSweepAngle;
 
-        // Visual and flashlight states
-        let coneColor = 0x00f0ff; // Cyan
-        let coneOpacity = 0.32;
+        // Kinematic stance animation (patrol, suspicious, alert combat crouch with drawn gun)
+        const isMoving = g.speed > 0.1;
+        meshObj.guardObj.animate(g.state, g.awareness, isMoving, dt, elapsed);
+
+        // Effective cone angle & range
+        const coneAngleRad = ((g.coneAngleDeg || visionTuning.coneAngleDeg) * Math.PI) / 180;
+        const room = simulation.collision.getRoomAt(g.position.x, g.position.z);
+        const darkMult = room && !room.lightsOn ? visionTuning.darkConeRangeMultiplier : 1.0;
+        const effectiveRange = (g.coneRange || visionTuning.coneRange) * darkMult;
+        const effectiveAngle = g.rotationY + (g.state === 'patrol' ? g.flashlightSweepAngle : 0);
+
+        // Rebuild occluded fan & volumetric beam geometry
+        meshObj.coneMesh.geometry.dispose();
+        meshObj.coneMesh.geometry = buildOccludedConeGeometry(
+          { x: g.position.x, z: g.position.z },
+          effectiveAngle,
+          coneAngleRad,
+          effectiveRange,
+          activeLevel.walls
+        );
+
+        // Update shader uniforms
+        const uniforms = meshObj.coneMat.uniforms;
+        uniforms.uGuardPosition.value.set(g.position.x, 0.03, g.position.z);
+        uniforms.uConeRange.value = effectiveRange;
+        uniforms.uConeAngleRad.value = coneAngleRad;
+        uniforms.uAwareness.value = g.awareness / 100;
+        uniforms.uTime.value = elapsed;
+
+        // Visor & SpotLight color transitions
         let spotColor = 0x38bdf8;
         let spotIntensity = 3.5;
+        let visorColor = 0x00f0ff;
 
         if (g.state === 'alert' || g.state === 'activatingAlarm') {
-          coneColor = 0xef4444; // Crimson Red
-          coneOpacity = 0.55;
           spotColor = 0xff2a55;
-          spotIntensity = 5.0;
+          spotIntensity = 5.2;
+          visorColor = 0xef4444;
         } else if (g.state === 'suspicious' || g.awareness >= visionTuning.suspiciousThreshold) {
-          coneColor = 0xf59e0b; // Amber Yellow
-          coneOpacity = 0.46;
           spotColor = 0xfbbf24;
           spotIntensity = 4.2;
+          visorColor = 0xf59e0b;
         }
 
-        meshObj.coneMat.color.setHex(coneColor);
-        meshObj.coneMat.opacity = coneOpacity;
-        meshObj.visorMat.color.setHex(coneColor);
+        meshObj.visorMat.color.setHex(visorColor);
         meshObj.flashlightSpot.color.setHex(spotColor);
         meshObj.flashlightSpot.intensity = spotIntensity;
       });
@@ -821,10 +884,35 @@ export const ThreeView: React.FC<ThreeViewProps> = ({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       container.removeEventListener('pointermove', onPointerMove);
+
+      dustMotes.dispose();
+
+      guardMeshes.forEach((gm) => {
+        gm.coneMesh.geometry?.dispose();
+        gm.coneMat?.dispose();
+      });
+
+      // BUG-PP-03: Deep recursive disposal of all meshes, geometries, and materials
+      scene.traverse((object) => {
+        if ((object as THREE.Mesh).isMesh) {
+          const mesh = object as THREE.Mesh;
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((m) => m.dispose());
+          } else if (mesh.material) {
+            mesh.material.dispose();
+          }
+        }
+      });
+
+      // Dispose procedural canvas textures
+      disposeCachedTextures();
+
       renderer.dispose();
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
+      scene.clear();
     };
   }, [simulation, mouseWorldRef, currentLevelIndex]);
 

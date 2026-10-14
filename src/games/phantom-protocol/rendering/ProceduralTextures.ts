@@ -9,13 +9,37 @@ import * as THREE from 'three';
  * - Ambient Occlusion (AO) Map
  */
 
-// 1. Luxury Polished Noir Marble Texture
-export function createLuxuryMarbleTexture(): {
+export interface PBRTextureSet {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   aoMap: THREE.CanvasTexture;
-} {
+}
+
+let cachedMarble: PBRTextureSet | null = null;
+let cachedWall: PBRTextureSet | null = null;
+let cachedCarpet: PBRTextureSet | null = null;
+let cachedMetal: PBRTextureSet | null = null;
+
+export function disposeCachedTextures() {
+  const sets = [cachedMarble, cachedWall, cachedCarpet, cachedMetal];
+  sets.forEach((set) => {
+    if (set) {
+      set.map.dispose();
+      set.roughnessMap.dispose();
+      set.normalMap.dispose();
+      set.aoMap.dispose();
+    }
+  });
+  cachedMarble = null;
+  cachedWall = null;
+  cachedCarpet = null;
+  cachedMetal = null;
+}
+
+// 1. Luxury Polished Noir Marble Texture
+export function createLuxuryMarbleTexture(): PBRTextureSet {
+  if (cachedMarble) return cachedMarble;
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -148,16 +172,13 @@ export function createLuxuryMarbleTexture(): {
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(3, 3);
 
-  return { map, roughnessMap, normalMap, aoMap };
+  cachedMarble = { map, roughnessMap, normalMap, aoMap };
+  return cachedMarble;
 }
 
 // 2. High-Tech Fluted Architectural Wall Texture
-export function createArchitecturalWallTexture(): {
-  map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
+export function createArchitecturalWallTexture(): PBRTextureSet {
+  if (cachedWall) return cachedWall;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -242,16 +263,13 @@ export function createArchitecturalWallTexture(): {
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(2, 1);
 
-  return { map, roughnessMap, normalMap, aoMap };
+  cachedWall = { map, roughnessMap, normalMap, aoMap };
+  return cachedWall;
 }
 
 // 3. Acoustic Carpet Floor Texture
-export function createAcousticCarpetTexture(): {
-  map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
+export function createAcousticCarpetTexture(): PBRTextureSet {
+  if (cachedCarpet) return cachedCarpet;
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -322,16 +340,13 @@ export function createAcousticCarpetTexture(): {
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(8, 8);
 
-  return { map, roughnessMap, normalMap, aoMap };
+  cachedCarpet = { map, roughnessMap, normalMap, aoMap };
+  return cachedCarpet;
 }
 
 // 4. Industrial Metal Deck Grate Texture (Balcony & Vents)
-export function createMetalDeckTexture(): {
-  map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
+export function createMetalDeckTexture(): PBRTextureSet {
+  if (cachedMetal) return cachedMetal;
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -399,5 +414,6 @@ export function createMetalDeckTexture(): {
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(6, 6);
 
-  return { map, roughnessMap, normalMap, aoMap };
+  cachedMetal = { map, roughnessMap, normalMap, aoMap };
+  return cachedMetal;
 }

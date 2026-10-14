@@ -4,7 +4,11 @@ import * as THREE from 'three';
  * Creates an atmospheric particle dust / indoor penthouse air suspension system.
  * Subtle golden/cyan micro-motes floating in room spotlights.
  */
-export function createAtmosphericParticles(count = 140): { points: THREE.Points; update: (elapsed: number) => void } {
+export function createAtmosphericParticles(count = 140): {
+  points: THREE.Points;
+  update: (elapsed: number) => void;
+  dispose: () => void;
+} {
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(count * 3);
   const speeds = new Float32Array(count);
@@ -54,5 +58,11 @@ export function createAtmosphericParticles(count = 140): { points: THREE.Points;
     geometry.attributes.position.needsUpdate = true;
   };
 
-  return { points, update };
+  const dispose = () => {
+    geometry.dispose();
+    material.dispose();
+    pTex.dispose();
+  };
+
+  return { points, update, dispose };
 }

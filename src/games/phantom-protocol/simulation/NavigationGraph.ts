@@ -12,11 +12,17 @@ export class NavigationGraph {
     return this.nodes[id];
   }
 
-  public getNearestNode(pos: Vec2): NavNode {
-    let nearest: NavNode = Object.values(this.nodes)[0];
+  public getNearestNode(posOrX: Vec2 | number, maybeZ?: number): NavNode {
+    const pos = typeof posOrX === 'number' ? { x: posOrX, z: maybeZ ?? 0 } : posOrX;
+    const allNodes = Object.values(this.nodes);
+    if (allNodes.length === 0) {
+      return { id: 'fallback', position: { x: pos.x, z: pos.z }, neighbors: [] };
+    }
+
+    let nearest: NavNode = allNodes[0];
     let minDist = Infinity;
 
-    for (const node of Object.values(this.nodes)) {
+    for (const node of allNodes) {
       const dist = Math.hypot(pos.x - node.position.x, pos.z - node.position.z);
       if (dist < minDist) {
         minDist = dist;
@@ -86,6 +92,10 @@ export class NavigationGraph {
   public findWorldPath(from: Vec2, to: Vec2): Vec2[] {
     const startNode = this.getNearestNode(from);
     const endNode = this.getNearestNode(to);
+
+    if (!startNode || !endNode || startNode.id === 'fallback' || endNode.id === 'fallback') {
+      return [{ x: to.x, z: to.z }];
+    }
 
     const graphPath = this.findPath(startNode.id, endNode.id);
     return [...graphPath, { x: to.x, z: to.z }];

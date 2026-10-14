@@ -39,14 +39,22 @@ export class SoundEventSystem {
   }
 
   /**
-   * Find sounds audible at guard position
+   * Find sounds audible at guard position, accounting for guard hearing radius
+   * and 75% sound dampening when occluded by solid walls (BUG-PP-07).
    */
-  public getSoundsNear(guardPos: Vec3, guardHearingRadius: number): SoundEvent[] {
+  public getSoundsNear(
+    guardPos: Vec3,
+    guardHearingRadius: number,
+    collision?: { hasLineOfSight: (x1: number, z1: number, x2: number, z2: number) => boolean }
+  ): SoundEvent[] {
     const heard: SoundEvent[] = [];
     for (const ev of this.events) {
-      // Distance check: guard within sound propagation radius + guard hearing sensitivity
       const dist = Math.hypot(guardPos.x - ev.position.x, guardPos.z - ev.position.z);
-      if (dist <= ev.radius) {
+      const hasLos = collision ? collision.hasLineOfSight(guardPos.x, guardPos.z, ev.position.x, ev.position.z) : true;
+      // 75% dampening if blocked by solid walls (radius reduced to 25%)
+      const effectiveRadius = hasLos ? ev.radius : ev.radius * 0.25;
+
+      if (dist <= effectiveRadius && dist <= guardHearingRadius) {
         heard.push(ev);
       }
     }

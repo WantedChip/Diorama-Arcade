@@ -11,19 +11,31 @@ class SoundEngine {
   private alarmOscillator: OscillatorNode | null = null;
   private alarmGain: GainNode | null = null;
 
+  // Heartbeat state
+  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private currentAwareness: number = 0;
+  private isHeartbeatActive: boolean = false;
+
+  // Lockdown Siren state
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenLfo: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+
   constructor() {
     // Lazily initialized on first user gesture
   }
 
   private initCtx() {
+    if (typeof window === 'undefined') return;
     if (!this.ctx || this.ctx.state === 'closed') {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
   }
@@ -32,6 +44,10 @@ class SoundEngine {
     this.isMuted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
+    }
+    if (muted) {
+      this.stopHeartbeat();
+      this.stopLockdownSiren();
     }
   }
 
@@ -48,6 +64,175 @@ class SoundEngine {
 
   public setVolumes(master: number, sfx: number) {
     this.setVolume(master * sfx);
+  }
+
+  /**
+   * Tension Heartbeat: Accelerates from 60 to 140 BPM when awareness > 70%
+   */
+  public updateTension(maxAwareness: number) {
+    this.currentAwareness = maxAwareness;
+    if (maxAwareness >= 70 && !this.isMuted) {
+      if (!this.isHeartbeatActive) {
+        this.isHeartbeatActive = true;
+        this.scheduleHeartbeat();
+      }
+    } else {
+      this.stopHeartbeat();
+    }
+  }
+
+  private stopHeartbeat() {
+    this.isHeartbeatActive = false;
+    if (this.heartbeatTimer) {
+      clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleHeartbeat() {
+    if (!this.isHeartbeatActive || this.isMuted) return;
+    this.playHeartbeatThump((this.currentAwareness - 70) / 30);
+
+    const normalized = Math.max(0, Math.min(1, (this.currentAwareness - 70) / 30));
+    const bpm = 60 + normalized * 80; // 60 to 140 BPM
+    const intervalMs = (60 / bpm) * 1000;
+
+    this.heartbeatTimer = setTimeout(() => {
+      this.scheduleHeartbeat();
+    }, intervalMs);
+  }
+
+  public playHeartbeatThump(intensity = 0.5) {
+    this.initCtx();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const t = this.ctx.currentTime;
+    const clampedIntensity = Math.max(0.2, Math.min(1.0, intensity));
+
+    // "Lub" (first beat, lower sub-bass 82Hz -> 38Hz)
+    this.createBeat(t, 82, 38, 0.12, clampedIntensity * 0.45);
+
+    // "Dub" (second beat, snappy 105Hz -> 42Hz)
+    this.createBeat(t + 0.14, 105, 42, 0.09, clampedIntensity * 0.6);
+  }
+
+  private createBeat(time: number, startFreq: number, endFreq: number, duration: number, volume: number) {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startFreq, time);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, time + duration);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(140, time);
+
+    gain.gain.setValueAtTime(volume * this.volume, time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + duration + 0.05);
+  }
+
+  /**
+   * Continuous emergency lockdown siren with LFO modulation
+   */
+  public startLockdownSiren() {
+    this.initCtx();
+    if (!this.ctx || !this.masterGain || this.sirenOsc || this.isMuted) return;
+
+    const t = this.ctx.currentTime;
+    this.sirenOsc = this.ctx.createOscillator();
+    this.sirenOsc.type = 'sawtooth';
+
+    this.sirenLfo = this.ctx.createOscillator();
+    this.sirenLfo.type = 'sine';
+    this.sirenLfo.frequency.setValueAtTime(1.25, t); // 1.25 Hz siren sweep
+
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.setValueAtTime(170, t); // +/- 170 Hz
+    this.sirenOsc.frequency.setValueAtTime(650, t);
+    this.sirenLfo.connect(this.sirenOsc.frequency);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1200, t);
+
+    this.sirenGain = this.ctx.createGain();
+    this.sirenGain.gain.setValueAtTime(0.001, t);
+    this.sirenGain.gain.linearRampToValueAtTime(0.18 * this.volume, t + 0.3);
+
+    this.sirenOsc.connect(filter);
+    filter.connect(this.sirenGain);
+    this.sirenGain.connect(this.masterGain);
+
+    this.sirenLfo.start(t);
+    this.sirenOsc.start(t);
+  }
+
+  public stopLockdownSiren() {
+    if (!this.sirenOsc || !this.sirenGain || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.sirenGain.gain.linearRampToValueAtTime(0.001, t + 0.4);
+    const osc = this.sirenOsc;
+    const lfo = this.sirenLfo;
+    const gain = this.sirenGain;
+    this.sirenOsc = null;
+    this.sirenLfo = null;
+    this.sirenGain = null;
+
+    setTimeout(() => {
+      try {
+        osc?.stop();
+        lfo?.stop();
+        osc?.disconnect();
+        lfo?.disconnect();
+        gain?.disconnect();
+      } catch {
+        // ignore
+      }
+    }, 450);
+  }
+
+  public playCoinStrike(bounceIndex = 0) {
+    this.initCtx();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+
+    const t = this.ctx.currentTime;
+    const baseFreqs = bounceIndex === 0
+      ? [3120, 4840, 6210, 8450]
+      : [3380, 5120, 6800, 9100];
+    const volumeScale = (bounceIndex === 0 ? 0.22 : 0.09) * this.volume;
+    const decayTime = bounceIndex === 0 ? 0.38 : 0.18;
+
+    baseFreqs.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.96, t + decayTime);
+
+      const partialVol = (volumeScale / (idx + 1)) * (1.0 - idx * 0.15);
+      gain.gain.setValueAtTime(partialVol, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + decayTime);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(t);
+      osc.stop(t + decayTime + 0.02);
+    });
+  }
+
+  public playCoinClink() {
+    this.playCoinStrike(0);
   }
 
   public playFootstep(surface: 'marble' | 'carpet' | 'metal' | 'helipad', isRunning: boolean) {
@@ -116,29 +301,6 @@ class SoundEngine {
     osc.stop(t + 0.16);
   }
 
-  public playCoinClink() {
-    this.initCtx();
-    if (!this.ctx || !this.masterGain || this.isMuted) return;
-
-    const t = this.ctx.currentTime;
-    [2400, 3800, 4900].forEach((freq, i) => {
-      if (!this.ctx || !this.masterGain) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq + (i * 120), t);
-
-      gain.gain.setValueAtTime(0.15 / (i + 1), t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-
-      osc.start(t);
-      osc.stop(t + 0.3);
-    });
-  }
 
   public playBreakerToggle() {
     this.initCtx();
@@ -398,6 +560,8 @@ class SoundEngine {
   }
 
   public stopAll() {
+    this.stopHeartbeat();
+    this.stopLockdownSiren();
     if (this.alarmOscillator) {
       try {
         this.alarmOscillator.stop();

@@ -1,3 +1,5 @@
+import type { HubGameEvent } from '../../../hub/types';
+
 export type Vec2 = {
   x: number;
   z: number;
@@ -145,6 +147,9 @@ export interface GuardSim {
   flashlightSweepAngle: number;
   sweepDirection: number;
   assignedAlarmPanelId?: string;
+  coneAngleDeg: number;
+  coneRange: number;
+  hearingRadius: number;
 }
 
 export interface CoinProjectile {
@@ -154,6 +159,10 @@ export interface CoinProjectile {
   currentPos: Vec3;
   progress: number; // 0 to 1
   heightArc: number;
+  phase: number; // 1 = initial arc, 2 = first bounce, 3 = second bounce/settle
+  bounceCount: number;
+  settled: boolean;
+  forwardDir?: Vec2;
 }
 
 export interface InteractableInfo {
@@ -169,6 +178,16 @@ export interface GameStats {
   coinsUsed: number;
   breakersCut: number;
   stealthRating: 'S' | 'A' | 'B' | 'C' | 'COMPROMISED';
+}
+
+export interface DecorPropConfig {
+  type: 'serverRack' | 'planter' | 'laserTripwire';
+  x: number;
+  z: number;
+  rotationY?: number;
+  x2?: number; // for laser tripwire endpoints
+  z2?: number;
+  color?: string;
 }
 
 export interface LevelConfig {
@@ -189,6 +208,7 @@ export interface LevelConfig {
   alarmPanels: AlarmPanel[];
   navNodes: Record<string, NavNode>;
   guardsConfig: GuardConfig[];
+  decorProps?: DecorPropConfig[];
 }
 
 export interface GameMountSettings {
@@ -204,6 +224,7 @@ export interface GameMountSettings {
 export interface GameMountProps {
   gameId: string;
   onExit: () => void;
-  onGameEvent?: (event: any) => void;
+  onGameEvent?: (event: HubGameEvent) => void;
   settings: GameMountSettings;
 }
+

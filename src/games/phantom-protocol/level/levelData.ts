@@ -239,6 +239,21 @@ export const LEVEL_1: LevelConfig = {
       reactionTimeMs: 300,
     },
   ],
+  decorProps: [
+    // Server corridor racks
+    { type: 'serverRack', x: -3.2, z: -6.1, rotationY: 0 },
+    { type: 'serverRack', x: -1.8, z: -6.1, rotationY: 0 },
+    { type: 'serverRack', x: 1.2, z: -6.1, rotationY: 0 },
+    { type: 'serverRack', x: 2.6, z: -6.1, rotationY: 0 },
+    // Vault server racks
+    { type: 'serverRack', x: 6.0, z: -10.5, rotationY: Math.PI / 2 },
+    { type: 'serverRack', x: 8.0, z: -10.5, rotationY: Math.PI / 2 },
+    { type: 'serverRack', x: 10.0, z: -10.5, rotationY: Math.PI / 2 },
+    // Planters in lobby & balcony
+    { type: 'planter', x: -5.5, z: 6.2 },
+    { type: 'planter', x: -2.0, z: 10.2 },
+    { type: 'planter', x: 3.0, z: 10.2 },
+  ],
 };
 
 /* ==============================================================================
@@ -492,6 +507,20 @@ export const LEVEL_2: LevelConfig = {
       reactionTimeMs: 290,
     },
   ],
+  decorProps: [
+    // Testing corridor server racks
+    { type: 'serverRack', x: -3.0, z: -6.0, rotationY: 0 },
+    { type: 'serverRack', x: 0.0, z: -6.0, rotationY: 0 },
+    { type: 'serverRack', x: 3.0, z: -6.0, rotationY: 0 },
+    // Cleanroom bio-vault servers
+    { type: 'serverRack', x: 7.0, z: -10.5, rotationY: Math.PI / 2 },
+    { type: 'serverRack', x: 10.0, z: -10.5, rotationY: Math.PI / 2 },
+    // Specimen Concourse planters
+    { type: 'planter', x: -5.0, z: 8.5 },
+    { type: 'planter', x: 1.5, z: 8.5 },
+    // Bio-Vault entrance security laser tripwire
+    { type: 'laserTripwire', x: 4.5, z: -8.5, x2: 4.5, z2: -6.5, color: '#10b981' },
+  ],
 };
 
 /* ==============================================================================
@@ -742,6 +771,21 @@ export const LEVEL_3: LevelConfig = {
       hearingRadius: 8.5,
       reactionTimeMs: 260,
     },
+  ],
+  decorProps: [
+    // Defense concourse server racks
+    { type: 'serverRack', x: -3.0, z: -6.0, rotationY: 0 },
+    { type: 'serverRack', x: 0.0, z: -6.0, rotationY: 0 },
+    { type: 'serverRack', x: 3.0, z: -6.0, rotationY: 0 },
+    // Command core server racks
+    { type: 'serverRack', x: 6.5, z: -10.5, rotationY: Math.PI / 2 },
+    { type: 'serverRack', x: 9.5, z: -10.5, rotationY: Math.PI / 2 },
+    // Atrium planters
+    { type: 'planter', x: -5.0, z: 9.0 },
+    { type: 'planter', x: 2.0, z: 9.0 },
+    // Orbital command core perimeter laser tripwires
+    { type: 'laserTripwire', x: 4.5, z: -9.0, x2: 4.5, z2: -6.0, color: '#ef4444' },
+    { type: 'laserTripwire', x: 6.0, z: -3.0, x2: 10.0, z2: -3.0, color: '#ef4444' },
   ],
 };
 
