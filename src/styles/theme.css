@@ -1,0 +1,71 @@
+:root {
+  /* Typography */
+  --font-display: 'Syne', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Surfaces & Canvas */
+  --bg-void: #08090c;
+  --surface-carbon: #0e1218;
+  --surface-bay: #151b23;
+  --surface-elevated: #1d2430;
+  
+  /* Borders & Grid lines */
+  --border-subtle: #232b38;
+  --border-active: #3a475c;
+  --border-highlight: #ff9f1c;
+  --grid-line: rgba(255, 255, 255, 0.035);
+
+  /* Typography Colors */
+  --text-bone: #f1f5f9;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+
+  /* Master Accent */
+  --accent-amber: #ff9f1c;
+  --accent-amber-glow: rgba(255, 159, 28, 0.2);
+
+  /* Game Specific Accents */
+  --color-aetherwake: #22d3ee;
+  --color-aetherwake-sec: #eab308;
+  --color-hexfall: #ff462b;
+  --color-hexfall-sec: #facc15;
+  --color-phantom: #a855f7;
+  --color-phantom-sec: #10b981;
+  --color-scrapline: #f59e0b;
+  --color-scrapline-sec: #38bdf8;
+
+  /* State Signals */
+  --signal-online: #22c55e;
+  --signal-warning: #f59e0b;
+  --signal-error: #ef4444;
+
+  /* Radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* Shadows */
+  --shadow-chassis: 0 4px 0 #040507, 0 8px 24px rgba(0, 0, 0, 0.65);
+  --shadow-glow: 0 0 20px rgba(255, 159, 28, 0.25);
+  --shadow-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  /* Motion */
+  --motion-snappy: 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Reduced Motion Override */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-reduced-motion="true"] {
+    --motion-snappy: 0ms !important;
+  }
+  
+  [data-reduced-motion="true"] *,
+  [data-reduced-motion="true"] *::before,
+  [data-reduced-motion="true"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

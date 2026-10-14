@@ -1,0 +1,233 @@
+/* Diorama Arcade — Archival Specimen Console Styles */
+
+/* Chassis Panels */
+.chassis-panel {
+  background-color: var(--surface-carbon);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-chassis);
+  position: relative;
+}
+
+.chassis-panel-elevated {
+  background-color: var(--surface-bay);
+  border: 1px solid var(--border-active);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-chassis);
+}
+
+/* Tactile Mechanical Buttons */
+.tactile-btn {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-active);
+  background-color: var(--surface-bay);
+  color: var(--text-bone);
+  padding: 0.625rem 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #040507;
+  transition: all var(--motion-snappy);
+  user-select: none;
+}
+
+.tactile-btn:hover {
+  background-color: var(--surface-elevated);
+  border-color: var(--text-muted);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 #040507;
+}
+
+.tactile-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #040507;
+}
+
+.tactile-btn-primary {
+  background-color: var(--accent-amber);
+  border-color: #ffb84d;
+  color: #08090c;
+  box-shadow: 0 3px 0 #b36b00;
+  font-weight: 700;
+}
+
+.tactile-btn-primary:hover {
+  background-color: #ffaa33;
+  border-color: #ffd080;
+  color: #08090c;
+  box-shadow: 0 4px 0 #b36b00, 0 0 16px var(--accent-amber-glow);
+}
+
+.tactile-btn-primary:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #b36b00;
+}
+
+.tactile-btn-danger {
+  background-color: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+  box-shadow: 0 3px 0 #7f1d1d;
+}
+
+.tactile-btn-danger:hover {
+  background-color: rgba(239, 68, 68, 0.25);
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+/* Specimen Bay / Cartridge Card */
+.specimen-card {
+  background-color: var(--surface-carbon);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-chassis);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  transition: border-color var(--motion-snappy), transform var(--motion-snappy), box-shadow var(--motion-snappy);
+}
+
+.specimen-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: var(--card-accent, var(--border-active));
+  opacity: 0.6;
+  transition: opacity var(--motion-snappy);
+}
+
+.specimen-card:hover {
+  border-color: var(--card-accent, var(--border-highlight));
+  transform: translateY(-3px);
+  box-shadow: 0 8px 0 #040507, 0 12px 30px rgba(0, 0, 0, 0.7);
+}
+
+.specimen-card:hover::before {
+  opacity: 1;
+}
+
+/* Status LEDs */
+.status-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  background-color: var(--signal-online);
+  box-shadow: 0 0 8px var(--signal-online);
+}
+
+.status-led-amber {
+  background-color: var(--accent-amber);
+  box-shadow: 0 0 8px var(--accent-amber);
+}
+
+.status-led-off {
+  background-color: var(--text-dim);
+  box-shadow: none;
+}
+
+/* Keyboard Keycap */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-bay);
+  border: 1px solid var(--border-active);
+  box-shadow: 0 2px 0 #040507;
+  color: var(--text-bone);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  user-select: none;
+}
+
+/* Telemetry Readout Box */
+.telemetry-deck {
+  background-color: rgba(14, 18, 24, 0.75);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+}
+
+/* Range Slider */
+input[type="range"].chassis-slider {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: var(--surface-elevated);
+  border-radius: 3px;
+  outline: none;
+  border: 1px solid var(--border-active);
+}
+
+input[type="range"].chassis-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--accent-amber);
+  border: 2px solid #08090c;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.5);
+  transition: transform var(--motion-snappy);
+}
+
+input[type="range"].chassis-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* Physical Rocker Toggle */
+.rocker-toggle {
+  width: 44px;
+  height: 24px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-active);
+  border-radius: 12px;
+  position: relative;
+  cursor: pointer;
+  transition: background-color var(--motion-snappy);
+}
+
+.rocker-toggle.active {
+  background-color: rgba(255, 159, 28, 0.25);
+  border-color: var(--accent-amber);
+}
+
+.rocker-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  background-color: var(--text-muted);
+  border-radius: 50%;
+  transition: transform var(--motion-snappy), background-color var(--motion-snappy);
+}
+
+.rocker-toggle.active::after {
+  transform: translateX(20px);
+  background-color: var(--accent-amber);
+  box-shadow: 0 0 8px var(--accent-amber);
+}
+
+/* High-Contrast Colorblind Markers */
+[data-colorblind-assist="true"] .stamped-tag::after {
+  content: ' [AA]';
+  font-size: 0.6rem;
+  opacity: 0.75;
+}
