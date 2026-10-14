@@ -126,10 +126,18 @@ export class TileGrid {
     }
   }
 
-  public crackRadius(center: { x: number; z: number }, radius: number, onCrack?: (tile: TileRuntime) => void): number {
+  public crackRadius(
+    center: { x: number; z: number },
+    radius: number,
+    onCrack?: (tile: TileRuntime) => void,
+    excludeCoord?: AxialCoord
+  ): number {
     let affected = 0;
     for (const tile of this.tiles.values()) {
       if (tile.state === 'gone' || tile.state === 'falling') continue;
+      if (excludeCoord && tile.coord.q === excludeCoord.q && tile.coord.r === excludeCoord.r) {
+        continue; // LOW-01: Exclude tile directly beneath stomper on first shockwave
+      }
       const dx = tile.worldPosition.x - center.x;
       const dz = tile.worldPosition.z - center.z;
       const dist = Math.hypot(dx, dz);
@@ -148,17 +156,27 @@ export class TileGrid {
     return affected;
   }
 
-  public update(dt: number, onCrack?: (tile: TileRuntime) => void, onFall?: (tile: TileRuntime) => void) {
+  public update(
+    dt: number,
+    onCrack?: (tile: TileRuntime) => void,
+    onFall?: (tile: TileRuntime) => void,
+    occupiedTileIds?: Set<string>
+  ) {
     // 1. Collapse wave management
     this.collapseTimer += dt;
-    if (this.collapseWarningRing === null && this.collapseTimer >= ARENA_TUNING.collapseWaveInterval - ARENA_TUNING.collapseWaveWarning) {
-      // Find outermost ring with remaining intact tiles
-      const outermost = this.getOutermostIntactRing();
-      if (outermost > 1) { // keep center core
-        this.collapseWarningRing = outermost;
-        this.collapseWarningTimer = ARENA_TUNING.collapseWaveWarning;
-        this.setRingWarning(outermost, true);
-      }
+    const outermost = this.getOutermostIntactRing();
+
+    // MED-05: When only core remains (outermost <= 1), halt collapse timer progression
+    if (outermost <= 1) {
+      this.collapseTimer = 0;
+      this.collapseWarningRing = null;
+    } else if (
+      this.collapseWarningRing === null &&
+      this.collapseTimer >= ARENA_TUNING.collapseWaveInterval - ARENA_TUNING.collapseWaveWarning
+    ) {
+      this.collapseWarningRing = outermost;
+      this.collapseWarningTimer = ARENA_TUNING.collapseWaveWarning;
+      this.setRingWarning(outermost, true);
     }
 
     if (this.collapseWarningRing !== null) {
@@ -169,6 +187,15 @@ export class TileGrid {
         this.setRingWarning(this.collapseWarningRing, false);
         this.collapseWarningRing = null;
         this.collapseTimer = 0;
+      }
+    }
+
+    // HIGH-05: Smoothly decay dwell timers on unoccupied intact tiles
+    if (occupiedTileIds) {
+      for (const tile of this.tiles.values()) {
+        if (tile.state === 'intact' && !occupiedTileIds.has(tile.id) && tile.dwellTimer > 0) {
+          tile.dwellTimer = Math.max(0, tile.dwellTimer - dt * 2.0);
+        }
       }
     }
 

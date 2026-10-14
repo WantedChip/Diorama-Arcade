@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { BattlePhase, Difficulty, GameSettings, MatchSnapshot } from '../types/game';
+import { ARENA_TUNING } from '../config/tuning';
 import { GameSimulation } from '../simulation/GameSimulation';
 import { ThreeScene } from '../rendering/ThreeScene';
 import { SoundManager } from '../audio/SoundManager';
@@ -65,6 +66,8 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
     let initialMaster = audioEnabled ? 0.8 : 0;
     let initialSfx = 0.8;
     let initialShake = 1.0;
+    let initialAiCount = 2;
+    let selectedDifficulty = initialDifficulty;
 
     if (hubSettings) {
       initialMaster = hubSettings.masterVolume > 1 ? hubSettings.masterVolume / 100 : hubSettings.masterVolume;
@@ -75,9 +78,15 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
         const saved = localStorage.getItem(STORAGE_SETTINGS_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
-          initialMaster = typeof parsed.masterVolume === 'number' ? parsed.masterVolume : initialMaster;
-          initialSfx = typeof parsed.sfxVolume === 'number' ? parsed.sfxVolume : initialSfx;
-          initialShake = typeof parsed.cameraShake === 'number' ? parsed.cameraShake : initialShake;
+          if (parsed && typeof parsed === 'object') {
+            initialMaster = typeof parsed.masterVolume === 'number' ? parsed.masterVolume : initialMaster;
+            initialSfx = typeof parsed.sfxVolume === 'number' ? parsed.sfxVolume : initialSfx;
+            initialShake = typeof parsed.cameraShake === 'number' ? parsed.cameraShake : initialShake;
+            if (typeof parsed.aiCount === 'number') initialAiCount = parsed.aiCount;
+            if (parsed.difficulty === 'easy' || parsed.difficulty === 'normal' || parsed.difficulty === 'hard') {
+              selectedDifficulty = parsed.difficulty;
+            }
+          }
         }
       } catch {
         // Storage unavailable or disabled
@@ -88,8 +97,8 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
       masterVolume: initialMaster,
       sfxVolume: initialSfx,
       cameraShake: initialShake,
-      aiCount: 2,
-      difficulty: initialDifficulty,
+      aiCount: initialAiCount,
+      difficulty: selectedDifficulty,
     };
   });
 
@@ -119,7 +128,7 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
     countdown: 3,
     aliveCount: 0,
     totalMechs: 0,
-    collapseTimer: 8.0,
+    collapseTimer: ARENA_TUNING.collapseWaveInterval,
     collapseWarning: false,
     playerState: null,
   });
@@ -225,8 +234,15 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
       updateSimControls();
     };
 
+    // MED-01: Clear stuck key states on window blur
+    const handleBlur = () => {
+      keysDown.clear();
+      updateSimControls();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
 
     // Animation & Fixed Timestep Loop
     let accumulator = 0;
@@ -259,6 +275,7 @@ export const HexFallGame: React.FC<HexFallGameProps> = ({
       }
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
       scene.destroy();
       SoundManager.getInstance().cleanup();
       simRef.current = null;

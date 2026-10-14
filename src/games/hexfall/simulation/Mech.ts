@@ -1,11 +1,15 @@
 import { AbilityId, AbilityRuntime, AxialCoord, MechRuntime, MechState, Vec3 } from '../types/game';
-import { CHARGE_TUNING, MECH_TUNING, SHIELD_TUNING, STOMP_TUNING } from '../config/tuning';
+import { ARENA_TUNING, CHARGE_TUNING, MECH_TUNING, SHIELD_TUNING, STOMP_TUNING } from '../config/tuning';
 import { TileGrid } from './TileGrid';
 
 export class Mech {
   public data: MechRuntime;
   public fallGraceTimer = 0;
   public wasSupported = true;
+  public knockbackVelocity: Vec3 = { x: 0, y: 0, z: 0 };
+  public lastPushedBy: string | null = null;
+  public lastPushedTime = 0;
+  public stompPendingDischarge = false;
 
   constructor(id: string, name: string, isPlayer: boolean, position: Vec3, color: string) {
     this.data = {
@@ -49,6 +53,7 @@ export class Mech {
     this.data.stateTimer = 0;
     this.data.position = { ...position };
     this.data.velocity = { x: 0, y: 0, z: 0 };
+    this.knockbackVelocity = { x: 0, y: 0, z: 0 };
     this.data.facing = facing;
     this.data.targetFacing = facing;
     this.data.supported = true;
@@ -56,6 +61,9 @@ export class Mech {
     this.fallGraceTimer = 0;
     this.wasSupported = true;
     this.data.currentTile = null;
+    this.lastPushedBy = null;
+    this.lastPushedTime = 0;
+    this.stompPendingDischarge = false;
 
     for (const ab of Object.values(this.data.abilities)) {
       ab.cooldownRemaining = 0;
@@ -126,14 +134,27 @@ export class Mech {
     ab.windupRemaining = STOMP_TUNING.windupTime;
     ab.activeTime = STOMP_TUNING.selfPauseTime;
     ab.cooldownRemaining = STOMP_TUNING.cooldown;
+    this.stompPendingDischarge = false;
     return true;
   }
 
-  public applyKnockback(impulseX: number, impulseZ: number, isReflected = false) {
+  public applyKnockback(
+    impulseX: number,
+    impulseZ: number,
+    isReflected = false,
+    pusherId?: string,
+    currentTime = 0
+  ) {
     if (this.data.state === 'falling' || this.data.eliminated) return;
 
-    this.data.velocity.x += impulseX;
-    this.data.velocity.z += impulseZ;
+    // Decoupled knockback vector: never overwritten by motor steering
+    this.knockbackVelocity.x += impulseX;
+    this.knockbackVelocity.z += impulseZ;
+
+    if (pusherId) {
+      this.lastPushedBy = pusherId;
+      this.lastPushedTime = currentTime;
+    }
 
     if (isReflected) {
       this.data.state = 'staggered';
@@ -149,16 +170,22 @@ export class Mech {
   public updateMovement(dt: number, moveInput: { x: number; z: number }) {
     if (this.data.eliminated) return;
 
+    // Exponential drag constant for knockback velocity (mu_kb = 5.2 s^-1)
+    const muKb = 5.2;
+
     // Falling state updates
     if (this.data.state === 'falling') {
       this.data.velocity.y -= 38.0 * dt;
-      this.data.position.x += this.data.velocity.x * dt;
+      this.data.position.x += (this.data.velocity.x + this.knockbackVelocity.x) * dt;
       this.data.position.y += this.data.velocity.y * dt;
-      this.data.position.z += this.data.velocity.z * dt;
+      this.data.position.z += (this.data.velocity.z + this.knockbackVelocity.z) * dt;
 
       // Friction on horizontal plane while falling
       this.data.velocity.x *= Math.max(0, 1 - 2.0 * dt);
       this.data.velocity.z *= Math.max(0, 1 - 2.0 * dt);
+      const kbFallDrag = Math.exp(-muKb * dt);
+      this.knockbackVelocity.x *= kbFallDrag;
+      this.knockbackVelocity.z *= kbFallDrag;
 
       if (this.data.position.y <= MECH_TUNING.fallEliminationY) {
         this.data.eliminated = true;
@@ -219,6 +246,10 @@ export class Mech {
       controlFactor = 0;
       if (st.windupRemaining > 0) {
         st.windupRemaining -= dt;
+        if (st.windupRemaining <= 0) {
+          // Windup complete: signal simulation to discharge EMP shockwave
+          this.stompPendingDischarge = true;
+        }
       } else if (st.activeTime > 0) {
         st.activeTime -= dt;
         if (st.activeTime <= 0) {
@@ -234,30 +265,61 @@ export class Mech {
       }
     }
 
-    // Apply movement input
-    const inputLen = Math.hypot(moveInput.x, moveInput.z);
-    if (inputLen > 0.05 && controlFactor > 0) {
-      const normX = (moveInput.x / inputLen) * controlFactor;
-      const normZ = (moveInput.z / inputLen) * controlFactor;
+    // Directional Influence (DI) during high knockback
+    const kbSpeed = Math.hypot(this.knockbackVelocity.x, this.knockbackVelocity.z);
+    const inputMag = Math.hypot(moveInput.x, moveInput.z);
+    if (kbSpeed > 2.0 && inputMag > 0.1 && controlFactor > 0) {
+      const normInputX = moveInput.x / inputMag;
+      const normInputZ = moveInput.z / inputMag;
+      const kbDirX = this.knockbackVelocity.x / kbSpeed;
+      const kbDirZ = this.knockbackVelocity.z / kbSpeed;
+
+      // Component perpendicular to knockback vector
+      const dot = normInputX * kbDirX + normInputZ * kbDirZ;
+      const perpX = normInputX - dot * kbDirX;
+      const perpZ = normInputZ - dot * kbDirZ;
+
+      // Deflect trajectory: k_DI = 2.4
+      const kDI = 2.4;
+      const defX = kbDirX + perpX * kDI * dt;
+      const defZ = kbDirZ + perpZ * kDI * dt;
+      const defLen = Math.hypot(defX, defZ);
+      if (defLen > 0.0001) {
+        this.knockbackVelocity.x = (defX / defLen) * kbSpeed;
+        this.knockbackVelocity.z = (defZ / defLen) * kbSpeed;
+      }
+    }
+
+    // Exponential drag decay on knockback velocity: v_kb(t + dt) = v_kb(t) * exp(-mu_kb * dt)
+    const kbDecay = Math.exp(-muKb * dt);
+    this.knockbackVelocity.x *= kbDecay;
+    this.knockbackVelocity.z *= kbDecay;
+    if (Math.abs(this.knockbackVelocity.x) < 0.001) this.knockbackVelocity.x = 0;
+    if (Math.abs(this.knockbackVelocity.z) < 0.001) this.knockbackVelocity.z = 0;
+
+    // Apply motor movement input
+    if (inputMag > 0.05 && controlFactor > 0) {
+      const normX = (moveInput.x / inputMag) * controlFactor;
+      const normZ = (moveInput.z / inputMag) * controlFactor;
 
       this.data.targetFacing = Math.atan2(normX, normZ);
 
-      // Accelerate toward target velocity
+      // Accelerate motor velocity toward target
       const targetVx = normX * maxSpeed;
       const targetVz = normZ * maxSpeed;
 
       this.data.velocity.x += (targetVx - this.data.velocity.x) * Math.min(1.0, accel * dt);
       this.data.velocity.z += (targetVz - this.data.velocity.z) * Math.min(1.0, accel * dt);
     } else if (this.data.state !== 'charging') {
-      // Passive drag / deceleration
+      // Passive drag / deceleration on motor velocity
       const drag = MECH_TUNING.passiveDrag * dt;
       this.data.velocity.x *= Math.max(0, 1 - drag);
       this.data.velocity.z *= Math.max(0, 1 - drag);
     }
 
-    // Integrate position
-    this.data.position.x += this.data.velocity.x * dt;
-    this.data.position.z += this.data.velocity.z * dt;
+    // Integrate total position: v_total = v_motor + v_knockback
+    this.data.position.x += (this.data.velocity.x + this.knockbackVelocity.x) * dt;
+    this.data.position.z += (this.data.velocity.z + this.knockbackVelocity.z) * dt;
   }
 
   public checkSupport(grid: TileGrid, dt: number, onCrackTile?: (coord: AxialCoord) => void) {
@@ -266,12 +328,14 @@ export class Mech {
     const tile = grid.getTileAtWorld(this.data.position);
     this.data.currentTile = tile ? tile.coord : null;
 
-    const isCurrentlySupported = tile ? (tile.state === 'intact' || (tile.state === 'cracked' && tile.stateTime < tile.fallDelay)) : false;
+    const isCurrentlySupported = tile
+      ? tile.state === 'intact' || (tile.state === 'cracked' && tile.stateTime < tile.fallDelay)
+      : false;
 
     if (tile && tile.state === 'intact') {
       // Dwell time on tile
       tile.dwellTimer += dt;
-      if (tile.dwellTimer >= 0.35) {
+      if (tile.dwellTimer >= ARENA_TUNING.dwellCrackTime) {
         grid.crackTile(tile);
         onCrackTile?.(tile.coord);
       }
@@ -284,6 +348,7 @@ export class Mech {
         if (this.fallGraceTimer >= MECH_TUNING.fallGracePeriod) {
           this.data.state = 'falling';
           this.data.supported = false;
+          this.wasSupported = false;
         }
       } else {
         this.data.state = 'falling';

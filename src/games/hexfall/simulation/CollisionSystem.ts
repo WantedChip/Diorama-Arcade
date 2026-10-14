@@ -1,4 +1,4 @@
-import { CHARGE_TUNING, MECH_TUNING, STOMP_TUNING } from '../config/tuning';
+import { CHARGE_TUNING, MECH_TUNING, SHIELD_TUNING, STOMP_TUNING } from '../config/tuning';
 import { Mech } from './Mech';
 
 export interface CollisionEvent {
@@ -10,7 +10,11 @@ export interface CollisionEvent {
 }
 
 export class CollisionSystem {
-  public static resolveMechCollisions(mechs: Mech[], onEvent?: (event: CollisionEvent) => void) {
+  public static resolveMechCollisions(
+    mechs: Mech[],
+    onEvent?: (event: CollisionEvent) => void,
+    currentTime = 0
+  ) {
     const activeMechs = mechs.filter(m => !m.data.eliminated && m.data.state !== 'falling');
 
     for (let i = 0; i < activeMechs.length; i++) {
@@ -23,10 +27,16 @@ export class CollisionSystem {
         const dist = Math.hypot(dx, dz);
         const minDist = MECH_TUNING.radius * 2;
 
-        if (dist < minDist && dist > 0.0001) {
+        if (dist < minDist) {
+          // Safeguard zero-distance or near-zero edge case (LOW-02)
+          let nx = 1;
+          let nz = 0;
+          if (dist > 0.0001) {
+            nx = dx / dist;
+            nz = dz / dist;
+          }
+
           const overlap = minDist - dist;
-          const nx = dx / dist;
-          const nz = dz / dist;
 
           // Separation to prevent sticking
           a.data.position.x -= nx * overlap * 0.5;
@@ -41,13 +51,19 @@ export class CollisionSystem {
 
           // Charge vs Shield or Target
           if (aIsCharging && !bIsCharging) {
-            CollisionSystem.resolveChargeHit(a, b, nx, nz, bIsShielding, onEvent);
+            CollisionSystem.resolveChargeHit(a, b, nx, nz, bIsShielding, onEvent, currentTime);
           } else if (bIsCharging && !aIsCharging) {
-            CollisionSystem.resolveChargeHit(b, a, -nx, -nz, aIsShielding, onEvent);
+            CollisionSystem.resolveChargeHit(b, a, -nx, -nz, aIsShielding, onEvent, currentTime);
           } else if (aIsCharging && bIsCharging) {
-            // Head-on clash! Both bounce back hard
-            a.applyKnockback(-nx * 12, -nz * 12, true);
-            b.applyKnockback(nx * 12, nz * 12, true);
+            // Head-on clash! Zero forward dash velocities before applying recoil (CRIT-03)
+            a.data.velocity.x = 0;
+            a.data.velocity.z = 0;
+            b.data.velocity.x = 0;
+            b.data.velocity.z = 0;
+
+            a.applyKnockback(-nx * 12, -nz * 12, true, b.data.id, currentTime);
+            b.applyKnockback(nx * 12, nz * 12, true, a.data.id, currentTime);
+
             onEvent?.({
               type: 'charge_hit',
               sourceId: a.data.id,
@@ -57,7 +73,7 @@ export class CollisionSystem {
                 y: 0.5,
                 z: (a.data.position.z + b.data.position.z) / 2,
               },
-              intensity: 1.5,
+              intensity: 1.8,
             });
           } else {
             // Standard sumo push
@@ -77,6 +93,11 @@ export class CollisionSystem {
               a.data.velocity.z -= nz * 1.5;
               b.data.velocity.x += nx * 1.5;
               b.data.velocity.z += nz * 1.5;
+
+              a.lastPushedBy = b.data.id;
+              a.lastPushedTime = currentTime;
+              b.lastPushedBy = a.data.id;
+              b.lastPushedTime = currentTime;
             }
           }
         }
@@ -90,7 +111,8 @@ export class CollisionSystem {
     nx: number,
     nz: number,
     targetShielding: boolean,
-    onEvent?: (event: CollisionEvent) => void
+    onEvent?: (event: CollisionEvent) => void,
+    currentTime = 0
   ) {
     const hitPos = {
       x: (charger.data.position.x + target.data.position.x) / 2,
@@ -98,14 +120,24 @@ export class CollisionSystem {
       z: (charger.data.position.z + target.data.position.z) / 2,
     };
 
+    // CRIT-03: Zero forward velocity before applying recoil / parry reflection
+    charger.data.velocity.x = 0;
+    charger.data.velocity.z = 0;
+
     if (targetShielding) {
-      // PARRY / REFLECT!
-      // Charger gets thrown backwards hard
-      charger.applyKnockback(-nx * CHARGE_TUNING.reflectedKnockback, -nz * CHARGE_TUNING.reflectedKnockback, true);
-      // Target remains mostly stable, counts parry
+      // PARRY / REFLECT! Charger thrown backwards hard into stagger
+      charger.applyKnockback(
+        -nx * CHARGE_TUNING.reflectedKnockback,
+        -nz * CHARGE_TUNING.reflectedKnockback,
+        true,
+        target.data.id,
+        currentTime
+      );
+
+      // Target remains firmly planted and counts parry
       target.data.parries++;
       target.data.abilities.shield.isActive = false;
-      target.data.abilities.shield.cooldownRemaining = 2.6; // cooldownAfterReflect
+      target.data.abilities.shield.cooldownRemaining = SHIELD_TUNING.cooldownAfterReflect;
       target.data.state = 'active';
 
       onEvent?.({
@@ -113,12 +145,22 @@ export class CollisionSystem {
         sourceId: target.data.id,
         targetId: charger.data.id,
         position: hitPos,
-        intensity: 2.0,
+        intensity: 2.5,
       });
     } else {
-      // Normal hit
-      target.applyKnockback(nx * CHARGE_TUNING.knockbackImpulse, nz * CHARGE_TUNING.knockbackImpulse);
-      charger.applyKnockback(-nx * CHARGE_TUNING.selfRecoilOnHit, -nz * CHARGE_TUNING.selfRecoilOnHit);
+      // Normal hit: Target hurled forward, charger experiences self-recoil
+      target.applyKnockback(
+        nx * CHARGE_TUNING.knockbackImpulse,
+        nz * CHARGE_TUNING.knockbackImpulse,
+        false,
+        charger.data.id,
+        currentTime
+      );
+      charger.applyKnockback(
+        -nx * CHARGE_TUNING.selfRecoilOnHit,
+        -nz * CHARGE_TUNING.selfRecoilOnHit,
+        false
+      );
 
       // Charger finished attack cleanly
       charger.data.abilities.charge.isActive = false;
@@ -130,12 +172,17 @@ export class CollisionSystem {
         sourceId: charger.data.id,
         targetId: target.data.id,
         position: hitPos,
-        intensity: 1.0,
+        intensity: 1.8,
       });
     }
   }
 
-  public static resolveStompShockwave(stomper: Mech, allMechs: Mech[], onEvent?: (event: CollisionEvent) => void) {
+  public static resolveStompShockwave(
+    stomper: Mech,
+    allMechs: Mech[],
+    onEvent?: (event: CollisionEvent) => void,
+    currentTime = 0
+  ) {
     const center = stomper.data.position;
     stomper.data.stomps++;
 
@@ -163,7 +210,7 @@ export class CollisionSystem {
           impulse *= (1 - STOMP_TUNING.shieldReduction);
         }
 
-        target.applyKnockback(nx * impulse, nz * impulse);
+        target.applyKnockback(nx * impulse, nz * impulse, false, stomper.data.id, currentTime);
       }
     }
   }

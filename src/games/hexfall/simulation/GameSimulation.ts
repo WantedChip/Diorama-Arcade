@@ -5,7 +5,7 @@ import { ThreeScene } from '../rendering/ThreeScene';
 import { CollisionEvent, CollisionSystem } from './CollisionSystem';
 import { Mech } from './Mech';
 import { TileGrid } from './TileGrid';
-import { STOMP_TUNING } from '../config/tuning';
+import { ARENA_TUNING, STOMP_TUNING } from '../config/tuning';
 
 export class GameSimulation {
   public phase: BattlePhase = 'menu';
@@ -177,6 +177,8 @@ export class GameSimulation {
         this.threeScene.updateEffects(dt);
         this.threeScene.updateCamera(this.mechs, dt, this.settings.cameraShake);
       }
+      // LOW-05: Emit snapshot during victory/defeat celebration
+      this.emitSnapshot();
     }
   }
 
@@ -196,7 +198,9 @@ export class GameSimulation {
       this.eventTextTimer = 1.0;
     }
 
+    // HIGH-02: Render mechs at their spawn positions during countdown
     if (this.threeScene) {
+      this.threeScene.updateMechs(this.mechs, dt);
       this.threeScene.updateCamera(this.mechs, dt, 0.2);
     }
     this.emitSnapshot();
@@ -222,10 +226,9 @@ export class GameSimulation {
       }
 
       if (this.controlState.stompPressed) {
+        // HIGH-03: triggerStomp initiates windup; shockwave is deferred to post-windup
         if (this.playerMech.triggerStomp()) {
-          sound.playEMPStomp();
-          this.stats.stompsUsed++;
-          this.handleStomp(this.playerMech);
+          sound.playClick();
         }
         this.controlState.stompPressed = false;
       }
@@ -242,35 +245,55 @@ export class GameSimulation {
       const bot = ctrl.mech;
       if (!bot.data.eliminated && bot.data.state !== 'falling') {
         bot.updateCooldowns(dt);
-        const botInput = ctrl.update(dt, this.mechs, this.grid, (stomper) => {
-          sound.playEMPStomp();
-          this.handleStomp(stomper);
-        });
+        const botInput = ctrl.update(dt, this.mechs, this.grid);
         bot.updateMovement(dt, { x: botInput.moveX, z: botInput.moveZ });
       }
     }
 
-    // 3. Resolve Collisions
-    CollisionSystem.resolveMechCollisions(this.mechs, (event: CollisionEvent) => {
-      if (this.threeScene) {
-        this.threeScene.triggerCollisionVisuals(event);
-      }
-
-      if (event.type === 'shield_reflect') {
-        sound.playShieldReflect();
-        this.recentEventText = 'KINETIC REFLECT!';
-        this.eventTextTimer = 1.2;
-        if (event.sourceId === 'player') {
-          this.stats.parriesLanded++;
+    // HIGH-03: Check for completed stomp windup discharges (enforces STOMP_TUNING.windupTime)
+    for (const mech of this.mechs) {
+      if (mech.stompPendingDischarge && !mech.data.eliminated && mech.data.state !== 'falling') {
+        mech.stompPendingDischarge = false;
+        sound.playEMPStomp();
+        this.handleStomp(mech);
+        if (mech.data.isPlayer) {
+          this.stats.stompsUsed++;
         }
-      } else if (event.type === 'charge_hit') {
-        sound.playChargeHit();
-        this.recentEventText = 'IMPACT!';
-        this.eventTextTimer = 0.8;
       }
-    });
+    }
 
-    // 4. Update Hex Grid Lifecycle
+    // 3. Resolve Collisions
+    CollisionSystem.resolveMechCollisions(
+      this.mechs,
+      (event: CollisionEvent) => {
+        if (this.threeScene) {
+          this.threeScene.triggerCollisionVisuals(event);
+        }
+
+        if (event.type === 'shield_reflect') {
+          sound.playShieldReflect();
+          this.recentEventText = 'KINETIC REFLECT!';
+          this.eventTextTimer = 1.2;
+          if (event.sourceId === 'player') {
+            this.stats.parriesLanded++;
+          }
+        } else if (event.type === 'charge_hit') {
+          sound.playChargeHit();
+          this.recentEventText = 'IMPACT!';
+          this.eventTextTimer = 0.8;
+        }
+      },
+      this.stats.duration
+    );
+
+    // 4. Update Hex Grid Lifecycle & HIGH-05 Dwell Decay
+    const occupiedTileIds = new Set<string>();
+    for (const m of this.mechs) {
+      if (!m.data.eliminated && m.data.state !== 'falling' && m.data.currentTile) {
+        occupiedTileIds.add(TileGrid.coordKey(m.data.currentTile));
+      }
+    }
+
     this.grid.update(
       dt,
       () => {
@@ -279,7 +302,8 @@ export class GameSimulation {
       () => {
         sound.playTileFall();
         this.stats.tilesDestroyed++;
-      }
+      },
+      occupiedTileIds
     );
 
     // 5. Support Checks & Falling
@@ -294,9 +318,15 @@ export class GameSimulation {
           if (this.threeScene) {
             this.threeScene.addCameraShake(0.6 * this.settings.cameraShake);
           }
-          if (!mech.data.isPlayer && this.playerMech && !this.playerMech.data.eliminated) {
-            this.playerMech.data.kills++;
-            this.stats.eliminations++;
+          this.stats.eliminations++;
+
+          // MED-02: Credit kill only to the attacker that dealt knockback within 4.0s
+          const timeSincePush = this.stats.duration - mech.lastPushedTime;
+          if (mech.lastPushedBy && timeSincePush <= 4.0) {
+            const pusher = this.mechs.find(m => m.data.id === mech.lastPushedBy);
+            if (pusher && !pusher.data.eliminated) {
+              pusher.data.kills++;
+            }
           }
         }
       } else {
@@ -338,15 +368,16 @@ export class GameSimulation {
       });
     }
 
-    // Crack tiles in radius
+    // LOW-01: Exclude stomper's own tile on shockwave
     this.grid.crackRadius(
       { x: stomper.data.position.x, z: stomper.data.position.z },
       STOMP_TUNING.tileCrackRadius,
-      () => SoundManager.getInstance().playTileCrack()
+      () => SoundManager.getInstance().playTileCrack(),
+      stomper.data.currentTile ?? undefined
     );
 
     // Apply radial knockback to other mechs
-    CollisionSystem.resolveStompShockwave(stomper, this.mechs);
+    CollisionSystem.resolveStompShockwave(stomper, this.mechs, undefined, this.stats.duration);
   }
 
   private checkMatchOutcome() {
@@ -385,6 +416,9 @@ export class GameSimulation {
       const tile = this.grid.getTileAtWorld(this.playerMech.data.position);
       const isDanger = tile ? tile.state === 'cracked' : true;
       const ring = TileGrid.hexDistance(TileGrid.worldToAxial(this.playerMech.data.position));
+      const outermost = this.grid.getOutermostIntactRing();
+      // MED-03: Dynamic edge check relative to outermost intact ring
+      const nearEdge = ring >= Math.max(2, outermost - 1);
 
       playerSnap = {
         state: this.playerMech.data.state,
@@ -409,20 +443,23 @@ export class GameSimulation {
           },
         },
         onDangerTile: isDanger,
-        nearEdge: ring >= 5,
+        nearEdge,
         kills: this.playerMech.data.kills,
       };
     }
+
+    // CRIT-04: Synchronize collapse timer with ARENA_TUNING.collapseWaveInterval
+    const interval = ARENA_TUNING.collapseWaveInterval;
+    const timeRemaining = Math.max(0, interval - this.grid.collapseTimer);
 
     this.snapshotCallback({
       phase: this.phase,
       countdown: Math.max(0, Math.ceil(this.countdownTimer)),
       aliveCount,
       totalMechs: this.mechs.length,
-      collapseTimer: Math.max(0, 8.0 - (this.grid.collapseTimer % 8.0)),
+      collapseTimer: timeRemaining,
       collapseWarning: this.grid.collapseWarningRing !== null,
       playerState: playerSnap,
-      recentEventText: this.recentEventText,
     });
   }
 

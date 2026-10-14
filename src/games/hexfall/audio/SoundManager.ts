@@ -16,6 +16,7 @@ export class SoundManager {
 
   public init() {
     if (this.initialized && this.ctx) return;
+    if (typeof window === 'undefined') return;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
@@ -56,6 +57,31 @@ export class SoundManager {
     return this.ctx;
   }
 
+  private cleanupNode(source: AudioScheduledSourceNode, ...connectedNodes: AudioNode[]) {
+    source.onended = () => {
+      try {
+        source.disconnect();
+        for (const n of connectedNodes) {
+          n.disconnect();
+        }
+      } catch {
+        // Already disconnected
+      }
+    };
+  }
+
+  private makeDistortionCurve(amount = 2.8): Float32Array {
+    const k = typeof amount === 'number' ? amount : 50;
+    const nSamples = 256;
+    const curve = new Float32Array(nSamples);
+    const deg = Math.PI / 180;
+    for (let i = 0; i < nSamples; ++i) {
+      const x = (i * 2) / nSamples - 1;
+      curve[i] = ((3 + k) * x * 20 * deg) / (Math.PI + k * Math.abs(x));
+    }
+    return curve;
+  }
+
   public playClick() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
@@ -73,6 +99,7 @@ export class SoundManager {
     osc.connect(gain);
     gain.connect(this.sfxGain);
 
+    this.cleanupNode(osc, gain);
     osc.start(now);
     osc.stop(now + 0.06);
   }
@@ -90,59 +117,114 @@ export class SoundManager {
     osc.frequency.exponentialRampToValueAtTime(freq * 1.5, now + 0.15);
 
     gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isFinal ? 0.35 : 0.18));
+    const duration = isFinal ? 0.35 : 0.18;
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     osc.connect(gain);
     gain.connect(this.sfxGain);
 
+    this.cleanupNode(osc, gain);
     osc.start(now);
-    osc.stop(now + (isFinal ? 0.35 : 0.18));
+    osc.stop(now + duration);
   }
 
+  // 7.2 Detuned Turbine Charge Whine & Pneumatic Release Pop
   public playChargeWindup() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
     const now = ctx.currentTime;
 
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.12);
+    // Dual detuned oscillators: Sawtooth + Triangle detuned by +7 cents
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const tremolo = ctx.createOscillator();
+    const tremoloGain = ctx.createGain();
+    const mainGain = ctx.createGain();
 
-    gain.gain.setValueAtTime(0.01, now);
-    gain.gain.linearRampToValueAtTime(0.28, now + 0.1);
-    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.14);
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(180, now);
+    osc1.frequency.exponentialRampToValueAtTime(2600, now + 0.12);
 
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
+    osc2.type = 'triangle';
+    osc2.detune.setValueAtTime(7, now);
+    osc2.frequency.setValueAtTime(180, now);
+    osc2.frequency.exponentialRampToValueAtTime(2600, now + 0.12);
 
-    osc.start(now);
-    osc.stop(now + 0.14);
+    // 45Hz amplitude tremolo for mechanical engine vibration
+    tremolo.type = 'sine';
+    tremolo.frequency.setValueAtTime(45, now);
+    tremoloGain.gain.setValueAtTime(0.12, now);
+    tremolo.connect(tremoloGain.gain);
+
+    mainGain.gain.setValueAtTime(0.01, now);
+    mainGain.gain.linearRampToValueAtTime(0.35, now + 0.10);
+    mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    osc1.connect(mainGain);
+    osc2.connect(mainGain);
+    mainGain.connect(this.sfxGain);
+
+    this.cleanupNode(osc1, osc2, tremolo, tremoloGain, mainGain);
+    osc1.start(now);
+    osc2.start(now);
+    tremolo.start(now);
+    osc1.stop(now + 0.14);
+    osc2.stop(now + 0.14);
+    tremolo.stop(now + 0.14);
+
+    // Pneumatic release pop on charge dash release
+    this.playNoiseBurst(0.025, 0.28, 3200, 'bandpass');
   }
 
-  public playChargeHit() {
+  // 7.1 Layered Heavy Kinetic Impact Crunch (3-layer composite)
+  public playChargeHit(intensity = 1.0) {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
 
-    // Heavy bass punch
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(180, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.28);
+    // Layer 1: Metallic Anvil Transient Snap (square wave 2400Hz -> 300Hz in 12ms)
+    const snapOsc = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    const snapFilter = ctx.createBiquadFilter();
 
-    gain.gain.setValueAtTime(0.6, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    snapOsc.type = 'square';
+    snapOsc.frequency.setValueAtTime(2400, now);
+    snapOsc.frequency.exponentialRampToValueAtTime(320, now + 0.012);
 
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.3);
+    snapFilter.type = 'highpass';
+    snapFilter.frequency.setValueAtTime(1000, now);
 
-    // Metal clatter noise
-    this.playNoiseBurst(0.12, 0.4);
+    snapGain.gain.setValueAtTime(0.75 * intensity, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+
+    snapOsc.connect(snapFilter);
+    snapFilter.connect(snapGain);
+    snapGain.connect(this.sfxGain);
+
+    this.cleanupNode(snapOsc, snapFilter, snapGain);
+    snapOsc.start(now);
+    snapOsc.stop(now + 0.02);
+
+    // Layer 2: Sub-Bass 808 Thud (distorted sine pitch dive 145Hz -> 32Hz over 280ms)
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(145, now);
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.28);
+
+    subGain.gain.setValueAtTime(0.95 * intensity, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+
+    subOsc.connect(subGain);
+    subGain.connect(this.sfxGain);
+
+    this.cleanupNode(subOsc, subGain);
+    subOsc.start(now);
+    subOsc.stop(now + 0.32);
+
+    // Layer 3: Armor Grinding Metal Clatter (Filtered noise)
+    this.playNoiseBurst(0.18, 0.45 * intensity, 1600, 'bandpass');
   }
 
   public playShieldActivate() {
@@ -162,62 +244,89 @@ export class SoundManager {
     osc.connect(gain);
     gain.connect(this.sfxGain);
 
+    this.cleanupNode(osc, gain);
     osc.start(now);
     osc.stop(now + 0.22);
   }
 
+  // 7.3 Resonant Kinetic Parry Gong (Harmonic stack + supersonic deflection)
   public playShieldReflect() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
 
-    // Resonant chime / parry ping
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(987.77, now); // B5
-    osc1.frequency.exponentialRampToValueAtTime(1318.51, now + 0.2); // E6
-    gain1.gain.setValueAtTime(0.5, now);
-    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    osc1.connect(gain1);
-    gain1.connect(this.sfxGain);
-    osc1.start(now);
-    osc1.stop(now + 0.45);
+    // Harmonic chime stack: B5 (987.77Hz), E6 (1318.51Hz), G#6 (1661.22Hz)
+    const freqs = [987.77, 1318.51, 1661.22];
+    freqs.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
 
-    // Shock deflection whoosh
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(350, now);
-    osc2.frequency.exponentialRampToValueAtTime(80, now + 0.25);
-    gain2.gain.setValueAtTime(0.4, now);
-    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    osc2.connect(gain2);
-    gain2.connect(this.sfxGain);
-    osc2.start(now);
-    osc2.stop(now + 0.25);
+      const amp = idx === 0 ? 0.6 : 0.35 / idx;
+      gain.gain.setValueAtTime(amp, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+
+      this.cleanupNode(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.55);
+    });
+
+    // Supersonic deflection sweep (triangle 420Hz -> 75Hz)
+    const sweepOsc = ctx.createOscillator();
+    const sweepGain = ctx.createGain();
+    sweepOsc.type = 'triangle';
+    sweepOsc.frequency.setValueAtTime(420, now);
+    sweepOsc.frequency.exponentialRampToValueAtTime(75, now + 0.22);
+
+    sweepGain.gain.setValueAtTime(0.45, now);
+    sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    sweepOsc.connect(sweepGain);
+    sweepGain.connect(this.sfxGain);
+
+    this.cleanupNode(sweepOsc, sweepGain);
+    sweepOsc.start(now);
+    sweepOsc.stop(now + 0.25);
   }
 
+  // 7.4 Seismic EMP Stomp with Waveshaper Overdrive & Micro-Arc Snaps
   public playEMPStomp() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
 
-    // Sub-bass thud
+    // Seismic Sub-Rumble (85Hz -> 18Hz)
     const osc = ctx.createOscillator();
+    const shaper = ctx.createWaveShaper();
     const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(160, now);
-    osc.frequency.exponentialRampToValueAtTime(30, now + 0.4);
-    gain.gain.setValueAtTime(0.7, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.45);
 
-    // Electric shockwave fuzz
-    this.playNoiseBurst(0.25, 0.35);
+    shaper.curve = this.makeDistortionCurve(2.8) as Float32Array<ArrayBuffer>;
+    shaper.oversample = '2x';
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(85, now);
+    osc.frequency.exponentialRampToValueAtTime(18, now + 0.45);
+
+    gain.gain.setValueAtTime(0.9, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    osc.connect(shaper);
+    shaper.connect(gain);
+    gain.connect(this.sfxGain);
+
+    this.cleanupNode(osc, shaper, gain);
+    osc.start(now);
+    osc.stop(now + 0.48);
+
+    // Sequence of 4 discrete micro-arc electrical snaps
+    const snapDelays = [0, 0.018, 0.038, 0.065];
+    snapDelays.forEach((delay) => {
+      this.playNoiseBurst(0.006, 0.35, 2400, 'highpass', delay);
+    });
   }
 
   public playTileCrack() {
@@ -235,27 +344,48 @@ export class SoundManager {
 
     osc.connect(gain);
     gain.connect(this.sfxGain);
+
+    this.cleanupNode(osc, gain);
     osc.start(now);
     osc.stop(now + 0.09);
   }
 
+  // 7.5 Structural Tile Shear & Abyss Fall
   public playTileFall() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(50, now + 0.35);
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    // 1. Ceramic snap
+    const snapOsc = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    snapOsc.type = 'sawtooth';
+    snapOsc.frequency.setValueAtTime(1800, now);
+    snapOsc.frequency.exponentialRampToValueAtTime(450, now + 0.04);
+    snapGain.gain.setValueAtTime(0.3, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    snapOsc.connect(snapGain);
+    snapGain.connect(this.sfxGain);
+    this.cleanupNode(snapOsc, snapGain);
+    snapOsc.start(now);
+    snapOsc.stop(now + 0.045);
 
-    osc.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.35);
+    // 2. Shearing rumble (lowpass filtered noise)
+    this.playNoiseBurst(0.35, 0.28, 120, 'lowpass');
+
+    // 3. Descending Doppler whistle
+    const whistleOsc = ctx.createOscillator();
+    const whistleGain = ctx.createGain();
+    whistleOsc.type = 'sine';
+    whistleOsc.frequency.setValueAtTime(320, now);
+    whistleOsc.frequency.exponentialRampToValueAtTime(60, now + 0.35);
+    whistleGain.gain.setValueAtTime(0.18, now);
+    whistleGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    whistleOsc.connect(whistleGain);
+    whistleGain.connect(this.sfxGain);
+    this.cleanupNode(whistleOsc, whistleGain);
+    whistleOsc.start(now);
+    whistleOsc.stop(now + 0.35);
   }
 
   public playMechFall() {
@@ -273,6 +403,8 @@ export class SoundManager {
 
     osc.connect(gain);
     gain.connect(this.sfxGain);
+
+    this.cleanupNode(osc, gain);
     osc.start(now);
     osc.stop(now + 0.85);
   }
@@ -292,6 +424,8 @@ export class SoundManager {
 
     osc.connect(gain);
     gain.connect(this.sfxGain);
+
+    this.cleanupNode(osc, gain);
     osc.start(now);
     osc.stop(now + 0.55);
 
@@ -316,6 +450,8 @@ export class SoundManager {
 
       osc.connect(gain);
       gain.connect(this.sfxGain!);
+
+      this.cleanupNode(osc, gain);
       osc.start(startTime);
       osc.stop(startTime + 0.7);
     });
@@ -339,14 +475,23 @@ export class SoundManager {
 
       osc.connect(gain);
       gain.connect(this.sfxGain!);
+
+      this.cleanupNode(osc, gain);
       osc.start(startTime);
       osc.stop(startTime + 0.6);
     });
   }
 
-  private playNoiseBurst(duration: number, volume: number) {
+  private playNoiseBurst(
+    duration: number,
+    volume: number,
+    cutoff = 1200,
+    filterType: BiquadFilterType = 'lowpass',
+    delaySeconds = 0
+  ) {
     if (!this.ctx || !this.sfxGain) return;
     const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    if (bufferSize <= 0) return;
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
@@ -357,19 +502,21 @@ export class SoundManager {
     noise.buffer = buffer;
 
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1200, this.ctx.currentTime);
-    filter.frequency.linearRampToValueAtTime(200, this.ctx.currentTime + duration);
+    filter.type = filterType;
+    const startTime = this.ctx.currentTime + delaySeconds;
+    filter.frequency.setValueAtTime(cutoff, startTime);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(volume, this.ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+    gain.gain.setValueAtTime(volume, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
 
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxGain);
 
-    noise.start();
+    this.cleanupNode(noise, filter, gain);
+    noise.start(startTime);
+    noise.stop(startTime + duration);
   }
 
   public cleanup() {

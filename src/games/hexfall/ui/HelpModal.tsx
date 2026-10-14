@@ -46,7 +46,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
             <ul className="list-disc pl-4 space-y-1 text-slate-400">
               <li><strong className="text-slate-200">Driving Cracks Tiles:</strong> Passing or resting on an intact tile triggers its crack timer.</li>
               <li><strong className="text-slate-200">Red Warning:</strong> Cracked tiles pulse red and plummet into the abyss after 2.0s!</li>
-              <li><strong className="text-slate-200">Ring Collapse:</strong> Every 8.0s, the outermost intact hex ring destabilizes and falls.</li>
+              <li><strong className="text-slate-200">Ring Collapse:</strong> Every 6.5s, the outermost intact hex ring destabilizes and falls.</li>
             </ul>
           </div>
 

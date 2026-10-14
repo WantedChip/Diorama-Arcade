@@ -38,7 +38,7 @@ export class AIController {
     dt: number,
     allMechs: Mech[],
     grid: TileGrid,
-    triggerStompCallback: (m: Mech) => void
+    triggerStompCallback?: (m: Mech) => void
   ): { moveX: number; moveZ: number } {
     if (this.mech.data.eliminated || this.mech.data.state === 'falling') {
       return { moveX: 0, moveZ: 0 };
@@ -46,6 +46,11 @@ export class AIController {
 
     this.stateTime += dt;
     this.reactionTimer -= dt;
+
+    // CRIT-01: Decrement retreat timer by dt
+    if (this.retreatTimer > 0) {
+      this.retreatTimer = Math.max(0, this.retreatTimer - dt);
+    }
 
     // Watchdog for getting stuck
     const movedDist = Math.hypot(
@@ -103,7 +108,7 @@ export class AIController {
     allMechs: Mech[],
     grid: TileGrid,
     preset: typeof DIFFICULTY_PRESETS['normal'],
-    triggerStompCallback: (m: Mech) => void
+    triggerStompCallback?: (m: Mech) => void
   ) {
     const currentTile = grid.getTileAtWorld(this.mech.data.position);
     const selfPos = this.mech.data.position;
@@ -157,7 +162,7 @@ export class AIController {
         if (targetTile && (targetTile.state === 'intact' || targetTile.state === 'cracked')) {
           if (this.mech.triggerStomp()) {
             this.state = 'stompPressure';
-            triggerStompCallback(this.mech);
+            triggerStompCallback?.(this.mech);
             return;
           }
         }
@@ -175,14 +180,36 @@ export class AIController {
         this.targetMech.data.state === 'staggered' ||
         this.targetMech.data.abilities.charge.cooldownRemaining > 1.5;
 
+      // MED-03: Dynamic edge check relative to outermost intact ring
       const targetRing = TileGrid.hexDistance(TileGrid.worldToAxial(this.targetMech.data.position));
-      const nearEdge = targetRing >= 5;
+      const outermost = grid.getOutermostIntactRing();
+      const nearEdge = targetRing >= Math.max(2, outermost - 1);
 
       if ((nearEdge || targetIsVulnerable) && dist < 10.0 && dist > 1.8) {
         if (Math.random() > preset.mistakeChance) {
-          // Line up charge!
           const dirX = dx / dist;
           const dirZ = dz / dist;
+
+          // HIGH-04: Lookahead trajectory simulation: verify ground exists along entire dash
+          const chargeDist = 6.72; // dashSpeed (21) * dashDuration (0.32)
+          let chargePathSafe = true;
+          for (const s of [2.2, 4.4, 6.72]) {
+            const checkX = selfPos.x + dirX * s;
+            const checkZ = selfPos.z + dirZ * s;
+            const checkTile = grid.getTileAtWorld({ x: checkX, z: checkZ });
+            if (!checkTile || checkTile.state === 'gone' || checkTile.state === 'falling') {
+              chargePathSafe = false;
+              break;
+            }
+          }
+
+          if (!chargePathSafe) {
+            // Abort suicidal charge off cliffs! Reposition instead
+            this.state = 'reposition';
+            return;
+          }
+
+          // Line up charge!
           this.mech.data.facing = Math.atan2(dirX, dirZ);
           this.mech.data.targetFacing = this.mech.data.facing;
           if (this.mech.triggerCharge({ x: dirX, z: dirZ })) {
@@ -258,10 +285,46 @@ export class AIController {
     const aheadTile = grid.getTileAtWorld(lookAheadPos);
 
     if (!aheadTile || aheadTile.state === 'gone' || aheadTile.state === 'falling') {
-      // Edge or abyss right ahead! Veer sideways or turn away
-      const tempX = moveX;
-      moveX = -moveZ;
-      moveZ = tempX;
+      // MED-04: Test both left and right perpendicular vectors
+      const leftX = -moveZ;
+      const leftZ = moveX;
+      const rightX = moveZ;
+      const rightZ = -moveX;
+
+      const leftTile = grid.getTileAtWorld({
+        x: this.mech.data.position.x + leftX * lookAheadDist,
+        z: this.mech.data.position.z + leftZ * lookAheadDist,
+      });
+      const rightTile = grid.getTileAtWorld({
+        x: this.mech.data.position.x + rightX * lookAheadDist,
+        z: this.mech.data.position.z + rightZ * lookAheadDist,
+      });
+
+      const leftSafe = leftTile && (leftTile.state === 'intact' || leftTile.state === 'cracked');
+      const rightSafe = rightTile && (rightTile.state === 'intact' || rightTile.state === 'cracked');
+
+      if (leftSafe && !rightSafe) {
+        moveX = leftX;
+        moveZ = leftZ;
+      } else if (rightSafe && !leftSafe) {
+        moveX = rightX;
+        moveZ = rightZ;
+      } else if (leftSafe && rightSafe) {
+        // Both safe: veer toward center
+        const dLeft = Math.hypot(this.mech.data.position.x + leftX, this.mech.data.position.z + leftZ);
+        const dRight = Math.hypot(this.mech.data.position.x + rightX, this.mech.data.position.z + rightZ);
+        if (dLeft <= dRight) {
+          moveX = leftX;
+          moveZ = leftZ;
+        } else {
+          moveX = rightX;
+          moveZ = rightZ;
+        }
+      } else {
+        // Neither side safe: reverse away from edge
+        moveX = -moveX;
+        moveZ = -moveZ;
+      }
     }
 
     return { moveX, moveZ };
