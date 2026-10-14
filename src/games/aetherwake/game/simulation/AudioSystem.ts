@@ -8,6 +8,15 @@ class ProceduralAudioEngine {
   private engineFilter: BiquadFilterNode | null = null;
   private isEngineRunning = false;
 
+  // Pre-allocated noise buffer for non-blocking procedural synthesis
+  private sharedNoiseBuffer: AudioBuffer | null = null;
+
+  // Atmospheric wind ambient loop
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windSource: AudioBufferSourceNode | null = null;
+  private isWindRunning = false;
+
   private sfxVolume = 0.8;
   private masterVolume = 0.8;
 
@@ -25,16 +34,38 @@ class ProceduralAudioEngine {
       this.sfxGain.gain.setValueAtTime(this.sfxVolume, this.ctx.currentTime);
       this.sfxGain.connect(this.masterGain);
 
+      this.createSharedNoiseBuffer();
       this.setupEngineLoop();
+      this.setupWindLoop();
     } catch {
       // Audio not supported or blocked
+    }
+  }
+
+  private createSharedNoiseBuffer() {
+    if (!this.ctx) return;
+    try {
+      const length = this.ctx.sampleRate * 2.0; // 2.0 seconds pre-allocated
+      this.sharedNoiseBuffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = this.sharedNoiseBuffer.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        // Pink noise approximation filter
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        data[i] = (b0 + b1 + b2 + white * 0.5362) * 0.22;
+      }
+    } catch {
+      // Ignore
     }
   }
 
   public setVolumes(master: number, sfx: number) {
     this.masterVolume = master;
     this.sfxVolume = sfx;
-    if (this.ctx && this.masterGain && this.sfxGain) {
+    if (this.ctx && this.ctx.state !== 'closed' && this.masterGain && this.sfxGain) {
       this.masterGain.gain.setTargetAtTime(master, this.ctx.currentTime, 0.05);
       this.sfxGain.gain.setTargetAtTime(sfx, this.ctx.currentTime, 0.05);
     }
@@ -77,6 +108,41 @@ class ProceduralAudioEngine {
     }
   }
 
+  private setupWindLoop() {
+    if (!this.ctx || !this.masterGain || !this.sharedNoiseBuffer) return;
+    try {
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.setValueAtTime(0.02 * this.sfxVolume, this.ctx.currentTime);
+
+      this.windFilter = this.ctx.createBiquadFilter();
+      this.windFilter.type = 'lowpass';
+      this.windFilter.frequency.setValueAtTime(220, this.ctx.currentTime);
+
+      this.windSource = this.ctx.createBufferSource();
+      this.windSource.buffer = this.sharedNoiseBuffer;
+      this.windSource.loop = true;
+
+      this.windSource.connect(this.windFilter);
+      this.windFilter.connect(this.windGain);
+      this.windGain.connect(this.masterGain);
+
+      this.windSource.start();
+      this.isWindRunning = true;
+    } catch {
+      // Ignore
+    }
+  }
+
+  public updateAtmosphereAmbience(airspeedNorm: number, altitudeNorm: number) {
+    if (!this.ctx || !this.isWindRunning || !this.windGain || !this.windFilter) return;
+    const now = this.ctx.currentTime;
+    const targetGain = (0.02 + airspeedNorm * 0.12 + altitudeNorm * 0.08) * this.sfxVolume;
+    const targetCutoff = 180 + airspeedNorm * 650 + altitudeNorm * 300;
+
+    this.windGain.gain.setTargetAtTime(targetGain, now, 0.2);
+    this.windFilter.frequency.setTargetAtTime(targetCutoff, now, 0.25);
+  }
+
   public updateEngineSound(throttleNorm: number, speedNorm: number) {
     if (!this.ctx || !this.isEngineRunning || !this.engineGain || !this.engineOsc || !this.engineFilter) return;
     const now = this.ctx.currentTime;
@@ -111,50 +177,100 @@ class ProceduralAudioEngine {
     osc.stop(now + 0.07);
   }
 
+  public playHeavyBroadside(side: 'port' | 'starboard', isPlayer = true) {
+    this.init();
+    this.resume();
+    if (!this.ctx || !this.sfxGain || !this.sharedNoiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Stereo Panner (spatial separation for port vs starboard)
+    let destinationNode: AudioNode = this.sfxGain;
+    if (this.ctx.createStereoPanner) {
+      try {
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.setValueAtTime(side === 'port' ? -0.55 : 0.55, now);
+        panner.connect(this.sfxGain);
+        destinationNode = panner;
+      } catch {
+        destinationNode = this.sfxGain;
+      }
+    }
+
+    // 2. Heavy Sub-Bass Sine Transient (120Hz -> 32Hz)
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(isPlayer ? 120 : 100, now);
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.38);
+
+    subGain.gain.setValueAtTime(isPlayer ? 0.75 : 0.45, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    subOsc.connect(subGain);
+    subGain.connect(destinationNode);
+    subOsc.start(now);
+    subOsc.stop(now + 0.45);
+
+    // 3. Gunpowder Blast using pre-computed shared noise buffer
+    const noiseSource = this.ctx.createBufferSource();
+    noiseSource.buffer = this.sharedNoiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isPlayer ? 550 : 420, now);
+    filter.frequency.exponentialRampToValueAtTime(90, now + 0.55);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(isPlayer ? 0.65 : 0.35, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    noiseSource.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(destinationNode);
+    noiseSource.start(now);
+    noiseSource.stop(now + 0.6);
+  }
+
   public playCannonFire(isPlayer = true) {
+    this.playHeavyBroadside('starboard', isPlayer);
+  }
+
+  public playSteamWhistle() {
     this.init();
     this.resume();
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
-    // 1. Low transient thud
-    const osc = this.ctx.createOscillator();
-    const oscGain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isPlayer ? 140 : 110, now);
-    osc.frequency.exponentialRampToValueAtTime(28, now + 0.35);
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
 
-    oscGain.gain.setValueAtTime(isPlayer ? 0.45 : 0.25, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
 
-    osc.connect(oscGain);
-    oscGain.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.4);
-
-    // 2. Gunpowder noise burst
-    const bufferSize = this.ctx.sampleRate * 0.3;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.06));
-    }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    // Detuned Victorian steam whistle harmonic pair (880Hz and 886Hz)
+    osc1.frequency.setValueAtTime(880, now);
+    osc2.frequency.setValueAtTime(886, now);
+    osc1.frequency.linearRampToValueAtTime(910, now + 0.15);
+    osc1.frequency.linearRampToValueAtTime(880, now + 0.5);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(isPlayer ? 450 : 380, now);
-    filter.Q.setValueAtTime(1.8, now);
+    filter.frequency.setValueAtTime(1200, now);
+    filter.Q.setValueAtTime(4.0, now);
 
-    const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(isPlayer ? 0.35 : 0.2, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.3 * this.sfxVolume, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
 
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.sfxGain);
-    noise.start(now);
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.7);
+    osc2.stop(now + 0.7);
   }
 
   public playHarpoonFire() {
@@ -243,29 +359,26 @@ class ProceduralAudioEngine {
     osc.start(now);
     osc.stop(now + 1.5);
 
-    // Cascading noise
-    const bufferSize = this.ctx.sampleRate * 0.9;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.35));
+    // Cascading noise using pre-allocated shared buffer
+    if (this.sharedNoiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.sharedNoiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(420, now);
+      filter.frequency.exponentialRampToValueAtTime(80, now + 0.9);
+
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.5, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.sfxGain);
+      noise.start(now);
+      noise.stop(now + 1.0);
     }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(420, now);
-    filter.frequency.exponentialRampToValueAtTime(80, now + 0.9);
-
-    const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.5, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
-
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.sfxGain);
-    noise.start(now);
   }
 
   public playVictorySting() {
@@ -313,8 +426,11 @@ class ProceduralAudioEngine {
   }
 
   public stopEngine() {
-    if (this.engineGain && this.ctx) {
+    if (this.engineGain && this.ctx && this.ctx.state !== 'closed') {
       this.engineGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    }
+    if (this.windGain && this.ctx && this.ctx.state !== 'closed') {
+      this.windGain.gain.setValueAtTime(0, this.ctx.currentTime);
     }
   }
 
@@ -339,6 +455,18 @@ class ProceduralAudioEngine {
       this.engineOsc2 = null;
     }
     this.isEngineRunning = false;
+
+    if (this.windSource) {
+      try {
+        this.windSource.stop();
+        this.windSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.windSource = null;
+    }
+    this.isWindRunning = false;
+
     if (this.ctx) {
       try {
         this.ctx.close();
@@ -351,6 +479,9 @@ class ProceduralAudioEngine {
     this.sfxGain = null;
     this.engineGain = null;
     this.engineFilter = null;
+    this.windGain = null;
+    this.windFilter = null;
+    this.sharedNoiseBuffer = null;
   }
 }
 

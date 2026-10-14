@@ -35,6 +35,15 @@ export class Ship {
   public tetherSlowFactor = 0.35;
   public tetherPullPos: Vec3 | null = null;
 
+  // External physical impulse vector (terrain bounce, ramming rebound, broadside recoil)
+  public impulseVelocity: Vec3 = v3(0, 0, 0);
+
+  // Dynamic visual swell and mechanical recoil
+  public swellOffset = 0;
+  public swellTime = Math.random() * 10;
+  public portRecoilTimer = 0;
+  public stbdRecoilTimer = 0;
+
   // Weapons
   public weapons: WeaponState[] = [];
 
@@ -158,8 +167,10 @@ export class Ship {
         : this.throttle * currentReverseSpeed;
 
     // 2. Rudder & Angular Momentum
-    // Turn authority scales partially with forward speed
-    const forwardSpeedRatio = clamp(Math.abs(this.getForwardSpeed()) / currentMaxSpeed, 0, 1);
+    // Turn authority scales partially with forward speed (guarded against zero division)
+    const forwardSpeedRatio = currentMaxSpeed > 0.001
+      ? clamp(Math.abs(this.getForwardSpeed()) / currentMaxSpeed, 0, 1)
+      : 0;
     const speedTurnFactor = (1 - tuning.speedTurnFactor) + tuning.speedTurnFactor * forwardSpeedRatio;
     const effectiveYawTorque = this.config.yawTorque * speedTurnFactor;
 
@@ -176,7 +187,7 @@ export class Ship {
     // Update yaw
     this.yaw += this.yawVelocity * dt;
 
-    // 3. Forward Thrust & Linear Momentum
+    // 3. Forward Thrust & Linear Momentum with Impulse Retention
     const fwd = this.getForwardVector();
     const currentFwdSpeed = this.getForwardSpeed();
     const speedDiff = targetForwardSpeed - currentFwdSpeed;
@@ -186,9 +197,15 @@ export class Ship {
     const speedChange = clamp(speedDiff * 3.5 * dt, -accel * dt, accel * dt);
     const newFwdSpeed = currentFwdSpeed + speedChange;
 
-    // Add forward velocity
-    this.velocity.x = fwd.x * newFwdSpeed;
-    this.velocity.z = fwd.z * newFwdSpeed;
+    // Decay external physical impulse velocity (terrain bounce, ram, recoil)
+    const impulseDrag = Math.max(0, 1 - tuning.linearDrag * dt * 4.0);
+    this.impulseVelocity.x *= impulseDrag;
+    this.impulseVelocity.y *= impulseDrag;
+    this.impulseVelocity.z *= impulseDrag;
+
+    // Retain collision bounce / external impulses blended with forward thrust
+    this.velocity.x = fwd.x * newFwdSpeed + this.impulseVelocity.x;
+    this.velocity.z = fwd.z * newFwdSpeed + this.impulseVelocity.z;
 
     // 4. Elevation (Vertical Movement)
     let targetClimb = 0;
@@ -197,15 +214,19 @@ export class Ship {
 
     this.velocity.y += (targetClimb - this.velocity.y) * tuning.verticalResponse * dt;
 
-    // 5. Tether Pull Effect
+    // 5. Tether Pull Effect (Dynamic spring pull)
     if (this.isTethered && this.tetherPullPos) {
       const toSourceX = this.tetherPullPos.x - this.position.x;
       const toSourceZ = this.tetherPullPos.z - this.position.z;
       const dist = Math.sqrt(toSourceX * toSourceX + toSourceZ * toSourceZ);
       if (dist > 5) {
-        const pullStr = 2.8 * dt;
-        this.velocity.x += (toSourceX / dist) * pullStr;
-        this.velocity.z += (toSourceZ / dist) * pullStr;
+        const pullStr = 4.5 * dt;
+        const pullX = (toSourceX / dist) * pullStr;
+        const pullZ = (toSourceZ / dist) * pullStr;
+        this.velocity.x += pullX;
+        this.velocity.z += pullZ;
+        this.impulseVelocity.x += pullX * 0.5;
+        this.impulseVelocity.z += pullZ * 0.5;
       }
     }
 
@@ -217,8 +238,12 @@ export class Ship {
     // Altitude floor & soft ceiling clamping
     this.position.y = clamp(this.position.y, tuning.minAltitude, tuning.maxAltitude);
 
-    // 7. Visual Bank & Pitch
-    const targetRoll = clamp(this.yawVelocity * tuning.bankFactor * 1.5, -0.35, 0.35);
+    // 7. Visual Buoyant Swell & Aerodynamic Rudder Roll
+    this.swellTime += dt;
+    this.swellOffset = 0.35 * Math.sin(1.1 * this.swellTime) + 0.15 * Math.cos(0.65 * this.swellTime);
+
+    // Aerodynamic rudder roll: lists into turns with inertia
+    const targetRoll = clamp(this.yawVelocity * tuning.bankFactor * 1.6, -0.42, 0.42);
     const targetPitch = clamp(-this.velocity.y * tuning.pitchFactor * 0.4, -0.25, 0.25);
     this.roll += (targetRoll - this.roll) * 6 * dt;
     this.pitch += (targetPitch - this.pitch) * 6 * dt;
@@ -236,6 +261,14 @@ export class Ship {
       }
     }
 
+    // Gunport mechanical recoil decay
+    if (this.portRecoilTimer > 0) {
+      this.portRecoilTimer = Math.max(0, this.portRecoilTimer - dt);
+    }
+    if (this.stbdRecoilTimer > 0) {
+      this.stbdRecoilTimer = Math.max(0, this.stbdRecoilTimer - dt);
+    }
+
     // Tether duration
     if (this.isTethered) {
       this.tetherRemaining = Math.max(0, this.tetherRemaining - dt);
@@ -249,6 +282,24 @@ export class Ship {
     // Ram cooldown
     if (this.ramCooldown > 0) {
       this.ramCooldown = Math.max(0, this.ramCooldown - dt);
+    }
+  }
+
+  /**
+   * Apply lateral broadside recoil impulse and visual heel torque
+   */
+  public applyRecoil(side: 'port' | 'starboard', force = 3.5) {
+    const stbd = this.getStarboardVector();
+    // Starboard blast (-X kick), Port blast (+X kick)
+    const sign = side === 'starboard' ? -1 : 1;
+    this.impulseVelocity.x += stbd.x * sign * force;
+    this.impulseVelocity.z += stbd.z * sign * force;
+    // Heel over roll kick
+    this.roll += sign * 0.08;
+    if (side === 'port') {
+      this.portRecoilTimer = 0.35;
+    } else {
+      this.stbdRecoilTimer = 0.35;
     }
   }
 

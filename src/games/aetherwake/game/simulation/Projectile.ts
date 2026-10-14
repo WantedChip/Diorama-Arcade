@@ -89,10 +89,12 @@ export class ProjectileSystem {
   }
 
   public static spawnHarpoon(
-    owner: { id: string; position: Vec3; velocity: Vec3; yaw: number },
+    owner: { id: string; position: Vec3; velocity: Vec3; yaw: number; pitch?: number },
     options: {
       projectileSpeed: number;
       damage: number;
+      targetAltitude?: number;
+      targetPitch?: number;
     }
   ): ProjectileRuntime {
     // Bow is aligned with ship forward vector: (-sin(yaw), 0, -cos(yaw))
@@ -105,9 +107,22 @@ export class ProjectileSystem {
       z: owner.position.z + fwd.z * bowOffset,
     };
 
+    // Calculate vertical trajectory delta toward target altitude or ship pitch
+    let velY = 0.8;
+    if (options.targetAltitude !== undefined) {
+      const deltaY = options.targetAltitude - spawnPos.y;
+      const estTime = Math.max(0.4, Math.min(2.0, 75 / Math.max(20, options.projectileSpeed)));
+      // With harpoon gravity = 1.5 m/s²: y(t) = y0 + vy*t - 0.75*t²
+      velY = (deltaY + 0.75 * estTime * estTime) / estTime;
+      velY = Math.max(-25, Math.min(25, velY));
+    } else if (options.targetPitch !== undefined || owner.pitch !== undefined) {
+      const pitch = options.targetPitch ?? owner.pitch ?? 0;
+      velY = -Math.sin(pitch) * options.projectileSpeed + 0.8;
+    }
+
     const vel: Vec3 = {
       x: fwd.x * options.projectileSpeed + owner.velocity.x * 0.35,
-      y: 0.8,
+      y: velY,
       z: fwd.z * options.projectileSpeed + owner.velocity.z * 0.35,
     };
 

@@ -30,11 +30,15 @@ export class CollisionSystem {
           ship.position.x += nx * overlap;
           ship.position.z += nz * overlap;
 
-          // Damp velocity and bounce slightly
+          // Damp velocity and bounce outward into external impulse velocity
           const dot = ship.velocity.x * nx + ship.velocity.z * nz;
           if (dot < 0) {
-            ship.velocity.x -= dot * 1.4 * nx;
-            ship.velocity.z -= dot * 1.4 * nz;
+            const bounceImpulseX = -dot * 1.5 * nx;
+            const bounceImpulseZ = -dot * 1.5 * nz;
+            ship.velocity.x += bounceImpulseX;
+            ship.velocity.z += bounceImpulseZ;
+            ship.impulseVelocity.x += bounceImpulseX;
+            ship.impulseVelocity.z += bounceImpulseZ;
           }
 
           // Reduce throttle on severe impact
@@ -82,6 +86,15 @@ export class CollisionSystem {
       // Relative speed
       const relVel = v3Sub(shipA.velocity, shipB.velocity);
       const relSpeed = Math.sqrt(relVel.x * relVel.x + relVel.y * relVel.y + relVel.z * relVel.z);
+
+      // Rebound impulse
+      if (relSpeed > 2.0) {
+        const bounceForce = Math.min(12, relSpeed * 0.7);
+        shipA.impulseVelocity.x -= nx * bounceForce;
+        shipA.impulseVelocity.z -= nz * bounceForce;
+        shipB.impulseVelocity.x += nx * bounceForce;
+        shipB.impulseVelocity.z += nz * bounceForce;
+      }
 
       if (shipA.ramCooldown <= 0 && shipB.ramCooldown <= 0 && relSpeed > 5.5) {
         const { damageA, damageB } = DamageSystem.resolveRammingDamage(shipA, shipB, relSpeed);

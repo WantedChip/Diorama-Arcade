@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { ProjectileRuntime, Vec3 } from '../../types/game';
@@ -31,8 +31,39 @@ export const Projectile3D: React.FC<Projectile3DProps> = ({ sim, projectiles, te
   const tempColor = useMemo(() => new THREE.Color(), []);
   const tempDir = useMemo(() => new THREE.Vector3(), []);
 
-  // Tether buffer geometry positions array
+  // Tether buffer geometry positions array & memoized WebGL objects (BUG-AW-04 fix)
   const tetherPositions = useMemo(() => new Float32Array(TETHER_SEGMENTS * 3), []);
+  const tetherPosAttr = useMemo(() => new THREE.BufferAttribute(tetherPositions, 3), [tetherPositions]);
+  const tetherGeo = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', tetherPosAttr);
+    return geo;
+  }, [tetherPosAttr]);
+
+  const tetherMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        linewidth: 4,
+        transparent: true,
+        opacity: 0.9,
+      }),
+    []
+  );
+
+  const tetherLineObject = useMemo(() => {
+    const line = new THREE.Line(tetherGeo, tetherMat);
+    line.visible = false;
+    return line;
+  }, [tetherGeo, tetherMat]);
+
+  // Clean up WebGL geometry and material on unmount
+  useEffect(() => {
+    return () => {
+      tetherGeo.dispose();
+      tetherMat.dispose();
+    };
+  }, [tetherGeo, tetherMat]);
 
   useFrame((_, delta) => {
     // 1. Resolve active projectiles & tether state from simulation or props
@@ -129,8 +160,7 @@ export const Projectile3D: React.FC<Projectile3DProps> = ({ sim, projectiles, te
           tetherPositions[idx + 2] = lz;
         }
 
-        geo.setAttribute('position', new THREE.BufferAttribute(tetherPositions, 3));
-        geo.attributes.position.needsUpdate = true;
+        tetherPosAttr.needsUpdate = true;
       } else {
         tetherLineRef.current.visible = false;
       }
@@ -219,24 +249,10 @@ export const Projectile3D: React.FC<Projectile3DProps> = ({ sim, projectiles, te
         </group>
       ))}
 
-      {/* 3. Tether Cable Line */}
+      {/* 3. Tether Cable Line (Memoized and cleaned up on unmount) */}
       <primitive
         ref={tetherLineRef}
-        object={
-          new THREE.Line(
-            new THREE.BufferGeometry().setAttribute(
-              'position',
-              new THREE.BufferAttribute(tetherPositions, 3)
-            ),
-            new THREE.LineBasicMaterial({
-              color: '#38bdf8',
-              linewidth: 4,
-              transparent: true,
-              opacity: 0.9,
-            })
-          )
-        }
-        visible={false}
+        object={tetherLineObject}
       />
     </group>
   );

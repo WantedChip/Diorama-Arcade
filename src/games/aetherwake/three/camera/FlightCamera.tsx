@@ -3,11 +3,15 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Ship } from '../../game/simulation/Ship';
 import { CameraMode } from '../../types/game';
-import { inputManager } from '../../game/input/InputManager';
+import { ControlState, inputManager } from '../../game/input/InputManager';
+import { BattleSimulation } from '../../game/simulation/BattleSimulation';
+import { useAppStore } from '../../state/appStore';
 
 interface FlightCameraProps {
   playerShip: Ship;
   cameraMode: CameraMode;
+  controls?: ControlState;
+  sim?: BattleSimulation;
 }
 
 // Helper to calculate shortest angular difference in radians [-PI, PI]
@@ -21,8 +25,13 @@ function shortestAngleDiff(target: number, current: number): number {
 const PAN_RETURN_DELAY = 2.5; // seconds before camera smoothly auto-recenters after manual pan
 const DEFAULT_CAM_PITCH = 0.22; // natural downward angle towards ship deck
 
-export const FlightCamera: React.FC<FlightCameraProps> = ({ playerShip, cameraMode }) => {
+// Pre-allocated scratch vectors to eliminate per-frame GC churn
+const tempDesiredCamPos = new THREE.Vector3();
+const tempDesiredTargetPos = new THREE.Vector3();
+
+export const FlightCamera: React.FC<FlightCameraProps> = ({ playerShip, cameraMode, controls: propControls, sim }) => {
   const { camera } = useThree();
+  const screenShake = useAppStore((s) => s.settings.screenShake);
   const currentPos = useRef(new THREE.Vector3(0, 45, 195));
   const currentTarget = useRef(new THREE.Vector3(0, 38, 160));
 
@@ -38,7 +47,8 @@ export const FlightCamera: React.FC<FlightCameraProps> = ({ playerShip, cameraMo
     if (!playerShip) return;
 
     const dt = Math.min(delta, 0.1);
-    const controls = inputManager.sample();
+    // Use passed controls or getLatestSample to avoid consuming edge keys twice
+    const controls = propControls || inputManager.getLatestSample();
 
     // 1. Initialize camera yaw to match player's starting heading on first frame
     if (camYaw.current === null) {
@@ -117,15 +127,15 @@ export const FlightCamera: React.FC<FlightCameraProps> = ({ playerShip, cameraMo
     const camDirX = -Math.sin(camYaw.current);
     const camDirZ = -Math.cos(camYaw.current);
 
-    // Camera position follows the ship's 3D position
-    const desiredCamPos = new THREE.Vector3(
+    // Camera position follows the ship's 3D position (using preallocated scratch vectors)
+    tempDesiredCamPos.set(
       playerShip.position.x - camDirX * horizDist,
       playerShip.position.y + Math.max(2.5, vertDist),
       playerShip.position.z - camDirZ * horizDist
     );
 
     // Target point is the ship itself
-    const desiredTargetPos = new THREE.Vector3(
+    tempDesiredTargetPos.set(
       playerShip.position.x,
       playerShip.position.y + 1.2,
       playerShip.position.z
@@ -133,11 +143,24 @@ export const FlightCamera: React.FC<FlightCameraProps> = ({ playerShip, cameraMo
 
     // Smooth position following
     const damping = Math.min(1.0, dt * 10);
-    currentPos.current.lerp(desiredCamPos, damping);
-    currentTarget.current.lerp(desiredTargetPos, damping * 1.5);
+    currentPos.current.lerp(tempDesiredCamPos, damping);
+    currentTarget.current.lerp(tempDesiredTargetPos, damping * 1.5);
 
     camera.position.copy(currentPos.current);
     camera.lookAt(currentTarget.current);
+
+    // Dynamic Camera Trauma Shake (Broadsides, impacts, explosions)
+    if (screenShake && sim && sim.cameraTrauma > 0.001) {
+      const shake = sim.cameraTrauma * sim.cameraTrauma;
+      const time = performance.now() * 0.035;
+      const shakeX = (Math.sin(time * 1.8) + Math.cos(time * 2.7)) * 0.5 * shake * 1.6;
+      const shakeY = (Math.cos(time * 2.1) + Math.sin(time * 3.1)) * 0.5 * shake * 1.2;
+      const shakeZ = Math.sin(time * 2.4) * 0.5 * shake * 1.0;
+      camera.position.x += shakeX;
+      camera.position.y += shakeY;
+      camera.position.z += shakeZ;
+      camera.rotation.z += Math.sin(time * 2.9) * 0.025 * shake;
+    }
 
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 3.5);

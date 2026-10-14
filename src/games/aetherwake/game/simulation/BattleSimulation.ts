@@ -45,6 +45,11 @@ export class BattleSimulation {
   private hitEnemyTimer = 0;
   private hitPlayerTimer = 0;
 
+  // Visual juice: camera trauma shake & time dilation
+  public cameraTrauma = 0;
+  public timeDilation = 1.0;
+  private timeDilationTimer = 0;
+
   // Active tether visual line
   public tetherLine: { source: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } | null = null;
 
@@ -87,23 +92,48 @@ export class BattleSimulation {
       this.stats.battleTime += dt;
     }
 
+    // Time dilation management (e.g. dramatic slowdown on flagship destruction)
+    if (this.timeDilationTimer > 0) {
+      this.timeDilationTimer -= dt;
+      if (this.timeDilationTimer <= 0) {
+        this.timeDilation = 1.0;
+      }
+    }
+    const effectiveDt = dt * this.timeDilation;
+
+    // Decay 3D camera trauma
+    this.cameraTrauma = Math.max(0, this.cameraTrauma - 1.2 * dt);
+
     // 1. Process Player Weapon Input
     this.processPlayerWeapons(controls);
 
-    // 2. Update Player Movement & Engine Sound
-    this.playerShip.updateMovement(controls, dt);
+    // 2. Update Dynamic Tether Anchors (BUG-AW-02: Target ship follows active moving shooter)
+    if (this.playerShip.isTethered && this.enemyShip.alive) {
+      this.playerShip.tetherPullPos = { ...this.enemyShip.position };
+    }
+    if (this.enemyShip.isTethered && this.playerShip.alive) {
+      this.enemyShip.tetherPullPos = { ...this.playerShip.position };
+    }
+
+    // 3. Update Player Movement & Engine Sound
+    this.playerShip.updateMovement(controls, effectiveDt);
     audioSystem.updateEngineSound(
       this.playerShip.throttle,
       this.playerShip.getSpeed() / this.playerShip.config.maxSpeed
     );
 
-    // 3. Update AI Captain
+    // Update continuous ambient slipstream audio
+    const speedNorm = this.playerShip.getSpeed() / this.playerShip.config.maxSpeed;
+    const altNorm = Math.max(0, Math.min(1, (this.playerShip.position.y - 4) / 130));
+    audioSystem.updateAtmosphereAmbience(speedNorm, altNorm);
+
+    // 4. Update AI Captain
     const colliders = this.arena.islands.flatMap((i) => i.colliders);
     this.aiController.update(
       this.playerShip,
       colliders,
       this.arena.clouds,
-      dt,
+      effectiveDt,
       (newProjs) => {
         this.projectiles.push(...newProjs);
         newProjs.forEach((p) => {
@@ -120,18 +150,19 @@ export class BattleSimulation {
       }
     );
 
-    // 4. Update Projectiles & Check Hits
-    this.updateProjectiles(dt, colliders);
+    // 5. Update Projectiles & Check Hits
+    this.updateProjectiles(effectiveDt, colliders);
 
-    // 5. Resolve Terrain Collisions for both ships
+    // 6. Resolve Terrain Collisions for both ships
     CollisionSystem.resolveShipTerrainCollisions(this.playerShip, colliders);
     CollisionSystem.resolveShipTerrainCollisions(this.enemyShip, colliders);
 
-    // 6. Resolve Ship vs Ship Ramming
+    // 7. Resolve Ship vs Ship Ramming
     CollisionSystem.resolveShipShipCollision(this.playerShip, this.enemyShip, (dmgPlayer, dmgEnemy) => {
       this.stats.rammingHits += 1;
       this.stats.damageDealt += dmgEnemy;
       this.stats.damageTaken += dmgPlayer;
+      this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.65);
       this.effects.push({
         id: `fx_ram_${Date.now()}`,
         type: 'explosion',
@@ -146,7 +177,7 @@ export class BattleSimulation {
       });
     });
 
-    // 7. Update Tether Cable Line
+    // 8. Update Tether Cable Line
     if (this.playerShip.isTethered) {
       this.tetherLine = {
         source: { ...this.enemyShip.position },
@@ -161,7 +192,7 @@ export class BattleSimulation {
       this.tetherLine = null;
     }
 
-    // 8. Update Visual Effects
+    // 9. Update Visual Effects
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
       fx.lifetime += dt;
@@ -170,7 +201,7 @@ export class BattleSimulation {
       }
     }
 
-    // 9. Feedback timers
+    // 10. Feedback timers
     if (this.hitEnemyTimer > 0) {
       this.hitEnemyTimer -= dt;
       this.recentHitOnEnemy = this.hitEnemyTimer > 0;
@@ -180,20 +211,43 @@ export class BattleSimulation {
       this.recentHitOnPlayer = this.hitPlayerTimer > 0;
     }
 
-    // 10. Check Match Outcomes
+    // 11. Check Match Outcomes with Flagship Cinematic Juice
     if (!this.matchEnded) {
       if (!this.enemyShip.alive) {
         this.matchEnded = true;
         this.result = 'victory';
+        this.timeDilation = 0.25;
+        this.timeDilationTimer = 1.4;
+        this.cameraTrauma = 1.0;
         audioSystem.playExplosion();
+        audioSystem.playVictorySting();
+
+        // Staggered hull breaches detonating along the sinking keel
+        for (let k = 0; k < 5; k++) {
+          this.effects.push({
+            id: `fx_flagship_boom_${Date.now()}_${k}`,
+            type: 'explosion',
+            position: {
+              x: this.enemyShip.position.x + (Math.random() - 0.5) * 6,
+              y: this.enemyShip.position.y + (Math.random() - 0.5) * 3,
+              z: this.enemyShip.position.z + (Math.random() - 0.5) * 8,
+            },
+            lifetime: -k * 0.18,
+            maxLifetime: 0.85,
+            scale: 3.2,
+            color: '#f97316',
+          });
+        }
       } else if (!this.playerShip.alive) {
         this.matchEnded = true;
         this.result = 'defeat';
+        this.cameraTrauma = 0.8;
         audioSystem.playExplosion();
+        audioSystem.playDefeatSting();
       }
     }
 
-    // 11. Compile HUD Snapshot
+    // 12. Compile HUD Snapshot
     return this.buildHUDSnapshot(colliders);
   }
 
@@ -211,11 +265,13 @@ export class BattleSimulation {
           shotsCount: weapon.config.shotsCount,
           color: '#fbbf24',
         });
+        this.playerShip.applyRecoil('port', 3.6);
+        this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.28);
         weapon.cooldownRemaining = weapon.config.reloadTime;
         weapon.ready = false;
         this.projectiles.push(...projs);
         this.stats.shotsFired += weapon.config.shotsCount;
-        audioSystem.playCannonFire(true);
+        audioSystem.playHeavyBroadside('port', true);
 
         projs.forEach((p) => {
           this.effects.push({
@@ -242,11 +298,13 @@ export class BattleSimulation {
           shotsCount: weapon.config.shotsCount,
           color: '#fbbf24',
         });
+        this.playerShip.applyRecoil('starboard', 3.6);
+        this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.28);
         weapon.cooldownRemaining = weapon.config.reloadTime;
         weapon.ready = false;
         this.projectiles.push(...projs);
         this.stats.shotsFired += weapon.config.shotsCount;
-        audioSystem.playCannonFire(true);
+        audioSystem.playHeavyBroadside('starboard', true);
 
         projs.forEach((p) => {
           this.effects.push({
@@ -269,11 +327,14 @@ export class BattleSimulation {
         const proj = ProjectileSystem.spawnHarpoon(this.playerShip, {
           projectileSpeed: harpoon.config.projectileSpeed,
           damage: harpoon.config.damage,
+          targetAltitude: this.enemyShip.position.y,
         });
+        this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.2);
         harpoon.cooldownRemaining = harpoon.config.reloadTime;
         harpoon.ready = false;
         this.projectiles.push(proj);
         this.stats.shotsFired += 1;
+        audioSystem.playSteamWhistle();
         audioSystem.playHarpoonFire();
 
         this.effects.push({
@@ -365,6 +426,7 @@ export class BattleSimulation {
           this.stats.damageDealt += finalDamage;
           this.recentHitOnEnemy = true;
           this.hitEnemyTimer = 0.35;
+          this.cameraTrauma = Math.min(1.0, this.cameraTrauma + (isEngineBay ? 0.35 : 0.15));
 
           if (p.isHarpoon) {
             this.stats.harpoonsHit += 1;
@@ -407,6 +469,7 @@ export class BattleSimulation {
           this.stats.damageTaken += finalDamage;
           this.recentHitOnPlayer = true;
           this.hitPlayerTimer = 0.35;
+          this.cameraTrauma = Math.min(1.0, this.cameraTrauma + (isEngineBay ? 0.65 : 0.45));
 
           if (p.isHarpoon) {
             this.playerShip.applyTether(

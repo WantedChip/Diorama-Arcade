@@ -22,22 +22,35 @@ export class InputManager {
   private consumedKeys: Record<string, boolean> = {};
   private manualTriggers: Record<string, boolean> = {};
 
+  private lastSample: ControlState | null = null;
+
   constructor() {
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
+    this.handleBlur = this.handleBlur.bind(this);
   }
 
   public attach() {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('visibilitychange', this.handleBlur);
   }
 
   public detach() {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('visibilitychange', this.handleBlur);
     this.keys = {};
     this.consumedKeys = {};
     this.manualTriggers = {};
+    this.lastSample = null;
+  }
+
+  private handleBlur() {
+    this.keys = {};
+    this.consumedKeys = {};
   }
 
   /**
@@ -118,7 +131,7 @@ export class InputManager {
     const toggleCamera = this.isJustPressed('c') || this.isJustPressed('KeyC');
     const pause = this.isJustPressed('Escape') || this.isJustPressed('p') || this.isJustPressed('KeyP');
 
-    return {
+    const state: ControlState = {
       throttleUp,
       throttleDown,
       turnLeft,
@@ -136,6 +149,19 @@ export class InputManager {
       toggleCamera,
       pause,
     };
+
+    this.lastSample = state;
+    return state;
+  }
+
+  /**
+   * Return the latest sampled state without consuming new edge triggers
+   */
+  public getLatestSample(): ControlState {
+    if (!this.lastSample) {
+      return this.sample();
+    }
+    return this.lastSample;
   }
 }
 

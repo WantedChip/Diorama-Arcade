@@ -59,7 +59,7 @@ const GameScene: React.FC<GameSceneProps> = ({ sim }) => {
   return (
     <>
       <SceneLights graphicsQuality={graphicsQuality} theme={sim.arena.theme} />
-      <FlightCamera playerShip={sim.playerShip} cameraMode={cameraMode} />
+      <FlightCamera playerShip={sim.playerShip} cameraMode={cameraMode} controls={inputManager.getLatestSample()} sim={sim} />
 
       {/* Floating Islands & Ruins */}
       {sim.arena.islands.map((island) => (
@@ -93,9 +93,14 @@ export const GameCanvas: React.FC = () => {
   const [sim, setSim] = useState<BattleSimulation>(() => {
     return new BattleSimulation(selectedShipId, selectedCaptainId, selectedArenaId);
   });
+  const isInitialMount = useRef(true);
 
-  // Re-instantiate simulation whenever battleNonce or selections change
+  // Re-instantiate simulation whenever battleNonce or selections change (skips redundant initial mount)
   useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
     const newSim = new BattleSimulation(selectedShipId, selectedCaptainId, selectedArenaId);
     setSim(newSim);
   }, [battleNonce, selectedShipId, selectedCaptainId, selectedArenaId]);

@@ -6,6 +6,7 @@ import { Compass } from './components/Compass';
 import { EnemyTargetPanel } from './components/EnemyTargetPanel';
 import { Camera, Pause, AlertOctagon, RotateCcw, MapPin } from 'lucide-react';
 import { ARENAS } from '../data/arenaLayout';
+import { inputManager } from '../game/input/InputManager';
 
 export const HUDOverlay: React.FC = () => {
   const hud = useAppStore((s) => s.hud);
@@ -73,10 +74,7 @@ export const HUDOverlay: React.FC = () => {
           </button>
           <button
             onClick={() => {
-              window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'v' }));
-              setTimeout(() => {
-                window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyV', key: 'v' }));
-              }, 50);
+              inputManager.trigger('camReset');
             }}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-xs font-mono transition-colors shadow-lg"
             title="Recenter camera behind ship"

@@ -73,7 +73,7 @@ export class AIController {
     this.updateStuckWatchdog(dt);
 
     // 3. State Machine & Goal Point
-    const goal = this.evaluateStateMachine(target, colliders);
+    const goal = this.evaluateStateMachine(target, colliders, dt);
 
     // 4. Steering and Throttle toward Goal
     const controls = this.calculateSteering(goal, colliders, dt);
@@ -138,7 +138,7 @@ export class AIController {
     }
   }
 
-  private evaluateStateMachine(target: Ship, colliders: IslandCollider[]): { pos: Vec3; desiredSpeed: number } {
+  private evaluateStateMachine(target: Ship, colliders: IslandCollider[], dt: number): { pos: Vec3; desiredSpeed: number } {
     const dist = v3Dist(this.ship.position, target.position);
     const hullRatio = this.ship.hull / this.ship.maxHull;
 
@@ -196,8 +196,8 @@ export class AIController {
       }
 
       case 'BroadsideDuel': {
-        // Orbit around the player at ~145m, keeping lateral broadside alignment
-        this.orbitAngle += 0.008;
+        // Orbit around the player at ~145m, scaled by delta time (frame-rate independent)
+        this.orbitAngle += 0.48 * dt;
         const orbitRadius = this.captain.preferredRange;
         goalPos = {
           x: target.position.x + Math.sin(this.orbitAngle) * orbitRadius,
@@ -354,6 +354,7 @@ export class AIController {
           shotsCount: portWeapon.config.shotsCount,
           color: '#ef4444',
         });
+        this.ship.applyRecoil('port', 3.0);
         portWeapon.cooldownRemaining = portWeapon.config.reloadTime;
         portWeapon.ready = false;
         audioSystem.playCannonFire(false);
@@ -372,6 +373,7 @@ export class AIController {
           shotsCount: stbdWeapon.config.shotsCount,
           color: '#ef4444',
         });
+        this.ship.applyRecoil('starboard', 3.0);
         stbdWeapon.cooldownRemaining = stbdWeapon.config.reloadTime;
         stbdWeapon.ready = false;
         audioSystem.playCannonFire(false);
@@ -386,6 +388,7 @@ export class AIController {
         const proj = ProjectileSystem.spawnHarpoon(this.ship, {
           projectileSpeed: harpoon.config.projectileSpeed,
           damage: harpoon.config.damage,
+          targetAltitude: target.position.y,
         });
         harpoon.cooldownRemaining = harpoon.config.reloadTime;
         harpoon.ready = false;

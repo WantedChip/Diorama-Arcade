@@ -24,17 +24,17 @@ export class DamageSystem {
     const verticalOffset = impactPos.y - ship.position.y;
 
     if (normalizedLongitudinal > 0.5) {
-      // Front 25% -> Bow Armor
+      // Front 25% -> Bow Armor (reinforced prow mitigation)
       return {
         zone: 'bow',
-        multiplier: DAMAGE_TUNING.bowMultiplier * ship.config.armorFront,
+        multiplier: ship.config.armorFront,
         isEngineBay: false,
       };
     } else if (normalizedLongitudinal < -0.45) {
-      // Rear 25% -> Engine Bay Weak Point!
+      // Rear 25% -> Engine Bay Weak Point (critical vulnerability)
       return {
         zone: 'engine',
-        multiplier: DAMAGE_TUNING.engineMultiplier * ship.config.armorRear,
+        multiplier: ship.config.armorRear,
         isEngineBay: true,
       };
     } else if (verticalOffset > 1.8) {
@@ -52,10 +52,10 @@ export class DamageSystem {
         isEngineBay: false,
       };
     } else {
-      // Mid Hull
+      // Mid Hull Flanks
       return {
         zone: 'mid',
-        multiplier: DAMAGE_TUNING.sideMultiplier * ship.config.armorSide,
+        multiplier: ship.config.armorSide,
         isEngineBay: false,
       };
     }
