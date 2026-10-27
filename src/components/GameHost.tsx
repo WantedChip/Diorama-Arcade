@@ -1,14 +1,18 @@
 import React, { Component, ErrorInfo, ReactNode, useCallback } from 'react';
-import { GameDefinition, GameMountProps, HubGameEvent } from '../hub/types';
+import { GameDefinition, GameId, GameMountProps, HubGameEvent, HubSettings } from '../hub/types';
 import { useHubStore } from '../hub/store';
 import { handleHubGameEvent } from '../hub/events';
 import { useGameModule } from '../hub/useGameModule';
+import { getGameById } from '../hub/registry';
 import Loader from './Loader';
 import ErrorScreen from './ErrorScreen';
 
-interface GameHostProps {
-  game: GameDefinition;
+export interface GameHostProps {
+  game?: GameDefinition;
+  gameId?: GameId;
   onExit: () => void;
+  onGameEvent?: (event: HubGameEvent) => void;
+  settings?: HubSettings;
 }
 
 interface ErrorBoundaryProps {
@@ -47,15 +51,61 @@ class GameErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
   }
 }
 
-export const GameHost: React.FC<GameHostProps> = ({ game, onExit }) => {
-  const settings = useHubStore((state) => state.settings);
+export const GameHost: React.FC<GameHostProps> = ({
+  game: propGame,
+  gameId,
+  onExit,
+  onGameEvent,
+  settings: propSettings,
+}) => {
+  const storeSettings = useHubStore((state) => state.settings);
+  const activeSettings = propSettings || storeSettings;
+
+  const resolvedGame = propGame || (gameId ? getGameById(gameId) : undefined);
+
+  if (!resolvedGame) {
+    return (
+      <ErrorScreen
+        message={`Cartridge error: Specimen ID "${gameId || 'unknown'}" could not be mounted.`}
+        onRetry={onExit}
+        onBackToHub={onExit}
+      />
+    );
+  }
+
+  return (
+    <GameHostInner
+      game={resolvedGame}
+      onExit={onExit}
+      onGameEvent={onGameEvent}
+      settings={activeSettings}
+    />
+  );
+};
+
+interface GameHostInnerProps {
+  game: GameDefinition;
+  onExit: () => void;
+  onGameEvent?: (event: HubGameEvent) => void;
+  settings: HubSettings;
+}
+
+const GameHostInner: React.FC<GameHostInnerProps> = ({
+  game,
+  onExit,
+  onGameEvent,
+  settings,
+}) => {
   const { GameComponent, loading, error, reload } = useGameModule(game);
 
   const handleGameEvent = useCallback(
     (event: HubGameEvent) => {
+      if (onGameEvent) {
+        onGameEvent(event);
+      }
       handleHubGameEvent(game.id, event);
     },
-    [game.id]
+    [game.id, onGameEvent]
   );
 
   return (
@@ -69,24 +119,8 @@ export const GameHost: React.FC<GameHostProps> = ({ game, onExit }) => {
         } as React.CSSProperties
       }
     >
-      {/* Subtle emergency exit / pause hint bar */}
-      <div className="game-host-exit-bar">
-        <button
-          type="button"
-          onClick={onExit}
-          className="game-host-exit-btn"
-          title="Exit to Hub (Esc)"
-          aria-label="Exit Game to Hub"
-        >
-          <span>&larr;</span>
-          <span>Quit to Hub</span>
-        </button>
-      </div>
-
       <div className="game-host-viewport">
-        {loading && (
-          <Loader game={game} onCancel={onExit} />
-        )}
+        {loading && <Loader game={game} onCancel={onExit} />}
 
         {!loading && error && (
           <ErrorScreen
@@ -123,4 +157,5 @@ export const GameHost: React.FC<GameHostProps> = ({ game, onExit }) => {
     </div>
   );
 };
+
 export default GameHost;
