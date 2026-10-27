@@ -10,6 +10,7 @@ export const DEFAULT_HUB_SETTINGS: HubSettings = {
   screenShake: true,
   reducedMotion: false,
   colorblindAssist: false,
+  theme: 'dark',
 };
 
 export const DEFAULT_STORED_DATA: HubStoredData = {
@@ -79,6 +80,7 @@ export function loadStoredData(): HubStoredData {
         typeof rawSettings.colorblindAssist === 'boolean'
           ? rawSettings.colorblindAssist
           : DEFAULT_HUB_SETTINGS.colorblindAssist,
+      theme: rawSettings.theme === 'light' ? 'light' : 'dark',
     };
 
     // Validate lastPlayed

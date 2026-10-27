@@ -12,6 +12,7 @@ export interface HubSettings {
   screenShake: boolean;
   reducedMotion: boolean;
   colorblindAssist: boolean;
+  theme?: 'dark' | 'light';
 }
 
 export type HubGameEvent =
@@ -39,6 +40,11 @@ export interface GameModule {
   GameComponent: React.ComponentType<GameMountProps>;
 }
 
+export interface ControlMatrixItem {
+  key: string;
+  label: string;
+}
+
 export interface GameDefinition {
   id: GameId;
   title: string;
@@ -52,6 +58,11 @@ export interface GameDefinition {
   path: string;
   controls: string[];
   load: () => Promise<GameModule>;
+  specimenCode?: string;
+  classification?: string;
+  physicsTraits?: string;
+  audioProfile?: string;
+  controlMatrix?: ControlMatrixItem[];
 }
 
 export interface LastPlayedRecord {

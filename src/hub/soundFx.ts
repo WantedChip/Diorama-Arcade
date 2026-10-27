@@ -20,8 +20,8 @@ class SoundFxManager {
   private getMasterGain(): number {
     const settings = useHubStore.getState().settings;
     if (!settings) return 0.5;
-    const master = (settings.masterVolume || 80) / 100;
-    const sfx = (settings.sfxVolume || 80) / 100;
+    const master = (settings.masterVolume ?? 80) / 100;
+    const sfx = (settings.sfxVolume ?? 80) / 100;
     return master * sfx;
   }
 
@@ -53,6 +53,72 @@ class SoundFxManager {
       osc.stop(ctx.currentTime + duration);
     } catch {
       // AudioContext unavailable or blocked
+    }
+  }
+
+  /**
+   * Ultra-short tactile tick for hovering interactive hardware elements
+   */
+  public playHoverTick(freq = 1800, duration = 0.008) {
+    try {
+      const gainMult = this.getMasterGain();
+      if (gainMult <= 0.001) return;
+
+      const ctx = this.getContext();
+      if (!ctx) return;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(400, ctx.currentTime + duration);
+
+      gain.gain.setValueAtTime(0.025 * gainMult, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Mechanical relay toggle switch clack
+   */
+  public playToggle(active: boolean) {
+    try {
+      const gainMult = this.getMasterGain();
+      if (gainMult <= 0.001) return;
+
+      const ctx = this.getContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const freq1 = active ? 840 : 420;
+      const freq2 = active ? 1260 : 280;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq1, now);
+      osc.frequency.exponentialRampToValueAtTime(freq2, now + 0.035);
+
+      gain.gain.setValueAtTime(0.04 * gainMult, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.035);
+    } catch {
+      // ignore
     }
   }
 
@@ -122,6 +188,42 @@ class SoundFxManager {
       // ignore
     }
   }
+
+  /**
+   * Test relay tone sequence for the Hardware Calibration drawer
+   */
+  public playTestTone() {
+    try {
+      const gainMult = this.getMasterGain();
+      if (gainMult <= 0.001) return;
+
+      const ctx = this.getContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const tones = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6 chord
+
+      tones.forEach((tone, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(tone, now + idx * 0.06);
+
+        gain.gain.setValueAtTime(0.06 * gainMult, now + idx * 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.06 + 0.22);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(now + idx * 0.06);
+        osc.stop(now + idx * 0.06 + 0.22);
+      });
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export const soundFx = new SoundFxManager();
+export default soundFx;
