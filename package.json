@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "node scripts/build.js",
     "preview": "vite preview",
-    "test": "bun test"
+    "test": "npx bun test"
   },
   "dependencies": {
     "@react-three/fiber": "^9.1.0",
